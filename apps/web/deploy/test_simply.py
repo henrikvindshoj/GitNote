@@ -81,7 +81,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(checks.mock_calls, [
             call.redirect(),
             call.verify(policy, "before"),
-            call.publish(ftp, self.files, self.remote, "before"),
+            call.publish(ftp, self.files, "before"),
             call.redirect(),
             call.verify(policy, "after", self.files),
         ])
@@ -93,10 +93,10 @@ class DeploymentTests(unittest.TestCase):
 
     @patch("simply.fetch", return_value=(None, b"proof"))
     def test_stages_every_file_before_publishing_index_last(self, fetch):
-        with patch("simply.FTP_TLS") as factory:
-            ftp = factory.return_value
-            ftp.mkd.side_effect = ftplib.error_perm("550 already exists")
-            simply.publish(ftp, self.files, self.remote, "proof")
+        ftp = Mock()
+        self.set_assets_listing(ftp, "drwxr-xr-x 2 user group 4096 Jan 1 00:00 assets")
+        ftp.mkd.side_effect = ftplib.error_perm("550 already exists")
+        simply.publish(ftp, self.files, "proof")
         operations = [entry[0] for entry in ftp.method_calls]
         self.assertLess(
             max(i for i, method in enumerate(operations) if method == "storbinary"),
@@ -104,16 +104,16 @@ class DeploymentTests(unittest.TestCase):
         )
         self.assertEqual(ftp.rename.call_args, call("index.html.gitnote-proof.tmp", "index.html"))
         self.assertCountEqual([entry.args[1] for entry in ftp.rename.call_args_list], self.files)
-        self.assertEqual(ftp.cwd.call_args_list, [call("assets"), call(self.remote)])
+        ftp.cwd.assert_not_called()
         ftp.delete.assert_called_once_with("gitnote-deploy-proof.txt")
 
     @patch("simply.fetch", return_value=(None, b"proof"))
     def test_failed_stage_only_cleans_temporary_uploads(self, fetch):
-        with patch("simply.FTP_TLS") as factory:
-            ftp = factory.return_value
-            ftp.storbinary.side_effect = [None, None, ftplib.error_temp("426 transfer aborted")]
-            with self.assertRaises(ftplib.error_temp):
-                simply.publish(ftp, self.files, self.remote, "proof")
+        ftp = Mock()
+        self.set_assets_listing(ftp, "drwxr-xr-x 2 user group 4096 Jan 1 00:00 assets")
+        ftp.storbinary.side_effect = [None, None, ftplib.error_temp("426 transfer aborted")]
+        with self.assertRaises(ftplib.error_temp):
+            simply.publish(ftp, self.files, "proof")
         ftp.rename.assert_not_called()
         self.assertEqual(ftp.delete.call_args_list, [
             call("gitnote-deploy-proof.txt"),
@@ -121,53 +121,88 @@ class DeploymentTests(unittest.TestCase):
             call("sw.js.gitnote-proof.tmp"),
         ])
 
+    def set_assets_listing(self, ftp, entry):
+        ftp.mlsd.return_value = [("assets", {"type": "dir"})]
+        ftp.retrlines.side_effect = lambda command, append: append(entry)
+
+    @patch("simply.fetch", return_value=(None, b"proof"))
+    def test_rejects_linked_or_unverifiable_assets_before_staging(self, fetch):
+        for entry in ("lrwxrwxrwx 1 user group 10 Jan 1 00:00 assets -> /elsewhere", ""):
+            with self.subTest(entry=entry):
+                ftp = Mock()
+                ftp.mkd.side_effect = ftplib.error_perm("550 already exists")
+                self.set_assets_listing(ftp, entry)
+                with self.assertRaisesRegex(ValueError, "real directory"):
+                    simply.publish(ftp, self.files, "proof")
+                self.assertEqual(ftp.storbinary.call_count, 1)
+                self.assertEqual(ftp.storbinary.call_args.args[0], "STOR gitnote-deploy-proof.txt")
+                ftp.rename.assert_not_called()
+
     @patch("simply.request")
-    def test_redirect_must_target_the_dedicated_https_root(self, request):
-        request.return_value = (301, {"Location": simply.ORIGIN + "/"}, b"")
+    def test_every_http_entry_point_must_redirect_to_its_https_url(self, request):
+        def redirect(connection, path):
+            return 301, {"Location": simply.ORIGIN + path}, b""
+
+        request.side_effect = redirect
         simply.verify_redirect()
-        request.return_value = (301, {"Location": "https://example.com/"}, b"")
-        with self.assertRaises(ValueError):
-            simply.verify_redirect()
+        self.assertEqual([entry.args[1] for entry in request.call_args_list], [
+            "/", "/index.html", "/sw.js",
+        ])
+
+        for response in ((200, {}, b""), (301, {"Location": simply.ORIGIN + "/"}, b"")):
+            with self.subTest(response=response):
+                request.side_effect = [redirect(None, "/"), redirect(None, "/index.html"), response]
+                with self.assertRaisesRegex(ValueError, "HTTP /sw.js"):
+                    simply.verify_redirect()
+
+    def release_response(self, url, policy):
+        headers = HTTPMessage()
+        for key, value in policy.items():
+            headers[key] = value
+        path = url.split("?", 1)[0]
+        headers["Content-Type"] = "text/javascript" if path == "/sw.js" else "text/html"
+        return headers, self.files[path.lstrip("/") or "index.html"]
 
     @patch("simply.fetch")
-    def test_verifies_both_documents_and_service_worker(self, fetch):
-        policy = {key: "expected" for key in simply.HEADER_NAMES}
-
-        def respond(path):
-            headers = HTTPMessage()
-            for key, value in policy.items():
-                headers[key] = value
-            worker = path.startswith("/sw.js?")
-            headers["Content-Type"] = "text/javascript" if worker else "text/html"
-            name = path.split("?", 1)[0].lstrip("/") or "index.html"
-            return headers, self.files[name]
-
-        fetch.side_effect = respond
+    def test_verifies_canonical_and_cache_busted_documents_and_service_worker(self, fetch):
+        policy = dict.fromkeys(simply.HEADER_NAMES, "expected")
+        fetch.side_effect = lambda url: self.release_response(url, policy)
         simply.verify_release(policy, "proof", self.files)
         self.assertEqual(fetch.call_args_list, [
-            call("/?gitnote-deploy=proof"),
-            call("/index.html?gitnote-deploy=proof"),
-            call("/sw.js?gitnote-deploy=proof"),
+            call("/"), call("/?gitnote-deploy=proof"),
+            call("/index.html"), call("/index.html?gitnote-deploy=proof"),
+            call("/sw.js"), call("/sw.js?gitnote-deploy=proof"),
             call("/assets/editor.hash.js?gitnote-deploy=proof"),
         ])
 
-        fetch.side_effect = [
-            respond("/?"), respond("/index.html?"), respond("/sw.js?"),
-            (HTTPMessage(), b"stale asset"),
-        ]
+        def stale_asset(url):
+            if url.startswith("/assets/"):
+                return HTTPMessage(), b"stale asset"
+            return self.release_response(url, policy)
+
+        fetch.side_effect = stale_asset
         with self.assertRaisesRegex(ValueError, "checked build at /assets/editor"):
             simply.verify_release(policy, "proof", self.files)
 
-        headers, body = respond("/sw.js?")
-        headers.replace_header("Content-Type", "text/html")
-        fetch.side_effect = [respond("/?"), respond("/index.html?"), (headers, body)]
-        with self.assertRaisesRegex(ValueError, "JavaScript"):
-            simply.verify_release(policy, "proof", self.files)
+    @patch("simply.fetch")
+    def test_rejects_canonical_worker_with_wrong_mime_type_or_missing_policy(self, fetch):
+        policy = dict.fromkeys(simply.HEADER_NAMES, "expected")
 
-        del headers["Content-Security-Policy"]
-        fetch.side_effect = [respond("/?"), respond("/index.html?"), (headers, body)]
-        with self.assertRaisesRegex(ValueError, "Content-Security-Policy"):
-            simply.verify_release(policy, "proof", self.files)
+        for key, error in (
+            ("Content-Type", "JavaScript"),
+            ("Content-Security-Policy", "Content-Security-Policy"),
+        ):
+            def respond(url):
+                headers, body = self.release_response(url, policy)
+                if url == "/sw.js":
+                    del headers[key]
+                return headers, body
+
+            with self.subTest(key=key):
+                fetch.side_effect = respond
+                for files in (None, self.files):
+                    with self.assertRaisesRegex(ValueError, error):
+                        simply.verify_release(policy, "proof", files)
 
     def test_artifact_requires_apache_policy_and_rejects_unexpected_files(self):
         with tempfile.TemporaryDirectory() as folder:

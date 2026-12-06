@@ -25,6 +25,7 @@ HEADER_NAMES = {
 ROOT_FILES = {"index.html", "sw.js", "icon.svg", "manifest.webmanifest"}
 APACHE_CONFIG = "apache-headers.conf"
 SAFE_NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
+ENTRY_POINTS = {"/": "index.html", "/index.html": "index.html", "/sw.js": "sw.js"}
 
 
 def read_build(dist):
@@ -75,10 +76,11 @@ def request(connection, path):
 
 
 def verify_redirect():
-    status, headers, _ = request(HTTPConnection(HOST, timeout=30), "/")
-    destination = urljoin(f"http://{HOST}/", headers.get("Location", ""))
-    if status not in (301, 302, 307, 308) or destination != f"{ORIGIN}/":
-        raise ValueError("The HTTP root must redirect to the HTTPS root.")
+    for path in ENTRY_POINTS:
+        status, headers, _ = request(HTTPConnection(HOST, timeout=30), path)
+        destination = urljoin(f"http://{HOST}{path}", headers.get("Location", ""))
+        if status not in (301, 302, 307, 308) or destination != f"{ORIGIN}{path}":
+            raise ValueError(f"HTTP {path} must redirect to {ORIGIN}{path}.")
 
 
 def fetch(path):
@@ -89,17 +91,18 @@ def fetch(path):
 
 
 def verify_release(policy, nonce, files=None):
-    for path, name in (("/", "index.html"), ("/index.html", "index.html"), ("/sw.js", "sw.js")):
-        headers, body = fetch(f"{path}?gitnote-deploy={nonce}")
-        if files is not None and body != files[name]:
-            raise ValueError(f"HTTPS body differs from the checked build at {path}.")
-        for key, value in policy.items():
-            if headers.get_all(key) != [value]:
-                raise ValueError(f"Unexpected {key} on {path}.")
-        if name == "sw.js" and headers.get_content_type() not in (
-            "text/javascript", "application/javascript"
-        ):
-            raise ValueError("The service worker must be served as JavaScript.")
+    for path, name in ENTRY_POINTS.items():
+        for url in (path, f"{path}?gitnote-deploy={nonce}"):
+            headers, body = fetch(url)
+            for key, value in policy.items():
+                if headers.get_all(key) != [value]:
+                    raise ValueError(f"Unexpected {key} on {url}.")
+            if name == "sw.js" and headers.get_content_type() not in (
+                "text/javascript", "application/javascript"
+            ):
+                raise ValueError(f"The service worker must be served as JavaScript at {url}.")
+            if files is not None and body != files[name]:
+                raise ValueError(f"HTTPS body differs from the checked build at {url}.")
 
     if files is not None:
         for name in sorted(files.keys() - {"index.html", "sw.js"}):
@@ -108,7 +111,26 @@ def verify_release(policy, nonce, files=None):
                 raise ValueError(f"HTTPS body differs from the checked build at /{name}.")
 
 
-def publish(ftp, files, remote, nonce):
+def verify_assets_directory(ftp):
+    with suppress(error_perm):
+        ftp.mkd("assets")
+
+    # Inspect the directory entry from its parent without following it via CWD.
+    types = [facts.get("type") for name, facts in ftp.mlsd(facts=["type"]) if name == "assets"]
+    listing = []
+    ftp.retrlines("LIST", listing.append)
+    entries = []
+    for line in listing:
+        fields = line.split(maxsplit=8)
+        if len(fields) == 9 and (fields[8] == "assets" or fields[8].startswith("assets -> ")):
+            entries.append(fields)
+    if types != ["dir"] or len(entries) != 1 or not (
+        re.fullmatch(r"d[rwxstST-]{9}[+@.]?", entries[0][0]) and entries[0][8] == "assets"
+    ):
+        raise ValueError("FTPS must report assets as a real directory in the GitNote root.")
+
+
+def publish(ftp, files, nonce):
     probe = f"gitnote-deploy-{nonce}.txt"
     proof = nonce.encode()
     try:
@@ -123,12 +145,7 @@ def publish(ftp, files, remote, nonce):
         raise
     ftp.delete(probe)
 
-    try:
-        ftp.mkd("assets")
-    except error_perm:
-        # Check that the existing path is a directory before proceeding.
-        ftp.cwd("assets")
-        ftp.cwd(remote)
+    verify_assets_directory(ftp)
 
     staged = {}
     # Leave existing hashed assets in place for open and offline clients.
@@ -166,7 +183,7 @@ def deploy(files, policy, remote, username, password):
             ftp.prot_p()
             ftp.set_pasv(True)
             ftp.cwd(remote)
-            publish(ftp, files, remote, nonce)
+            publish(ftp, files, nonce)
     except all_errors:
         # Provider errors can contain account details.
         raise SystemExit("Verified FTPS connection or transfer failed.") from None
