@@ -61,25 +61,58 @@ class GitNoteDeviceTest {
     @Test
     fun appearanceStartsInSystemAndPersistsAcrossActivityLaunches() {
         val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val previousAppearance = preferences.getString("appearance", null)
+        val previousNightMode = nightModeCommand("cmd uimode night").substringAfterLast(':').trim()
         val scenario = composeRule.activityRule.scenario
-        preferences.edit().remove("appearance").commit()
-        scenario.recreate()
+
+        fun openSettings() = composeRule.onNodeWithContentDescription("Settings").performClick()
+
+        fun assertSettingsAppearance(selection: String, dark: Boolean) {
+            val row = composeRule.onNodeWithText(selection).assertIsSelected()
+            val pixels = row.captureToImage().toPixelMap()
+            // The trailing edge of the full-width radio row shows the dialog surface.
+            val background = pixels[pixels.width - 2, pixels.height / 2].luminance()
+            assertEquals("$selection dialog surface", dark, background < 0.5f)
+        }
+
         try {
-            composeRule.onNodeWithContentDescription("Settings").performClick()
-            composeRule.onNodeWithText("System").assertIsSelected()
-            composeRule.onNodeWithText("Light").performClick().assertIsSelected()
-            composeRule.onNodeWithText("Dark").performClick().assertIsSelected()
-
-            scenario.recreate()
-            composeRule.onNodeWithContentDescription("Settings").performClick()
-            composeRule.onNodeWithText("Dark").assertIsSelected()
-            composeRule.onNodeWithText("System").performClick().assertIsSelected()
-
-            scenario.recreate()
-            composeRule.onNodeWithContentDescription("Settings").performClick()
-            composeRule.onNodeWithText("System").assertIsSelected()
-        } finally {
             preferences.edit().remove("appearance").commit()
+            setDeviceAppearance(dark = true)
+            scenario.recreate()
+            openSettings()
+            assertSettingsAppearance("System", dark = true)
+
+            composeRule.onNodeWithText("Light").performClick()
+            assertSettingsAppearance("Light", dark = false)
+            setDeviceAppearance(dark = false)
+            assertSettingsAppearance("Light", dark = false)
+            setDeviceAppearance(dark = true)
+            assertSettingsAppearance("Light", dark = false)
+            scenario.recreate()
+            openSettings()
+            assertSettingsAppearance("Light", dark = false)
+
+            setDeviceAppearance(dark = false)
+            composeRule.onNodeWithText("Dark").performClick()
+            assertSettingsAppearance("Dark", dark = true)
+            setDeviceAppearance(dark = true)
+            assertSettingsAppearance("Dark", dark = true)
+            setDeviceAppearance(dark = false)
+            assertSettingsAppearance("Dark", dark = true)
+            scenario.recreate()
+            openSettings()
+            assertSettingsAppearance("Dark", dark = true)
+
+            composeRule.onNodeWithText("System").performClick()
+            assertSettingsAppearance("System", dark = false)
+            setDeviceAppearance(dark = true)
+            assertSettingsAppearance("System", dark = true)
+            scenario.recreate()
+            openSettings()
+            assertSettingsAppearance("System", dark = true)
+        } finally {
+            preferences.edit().putString("appearance", previousAppearance).commit()
+            nightModeCommand("cmd uimode night $previousNightMode")
         }
     }
 
@@ -106,9 +139,11 @@ class GitNoteDeviceTest {
             }
             store.save(previousWorkspaces + workspace)
             preferences.edit().remove("appearance").commit()
-            nightModeCommand("cmd uimode night no")
+            setDeviceAppearance(dark = false)
             scenario.recreate()
             val activity = composeRule.activity
+            // Recreation retains the ViewModel, so load the fixture via Working copies.
+            composeRule.onNodeWithContentDescription("Refresh").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000) {
                 composeRule.onAllNodes(hasText(workspace.name)).fetchSemanticsNodes().isNotEmpty()
             }
@@ -121,12 +156,6 @@ class GitNoteDeviceTest {
             val editor = composeRule.onNode(hasSetTextAction())
             val save = composeRule.onNodeWithContentDescription("Save")
             fun assertAppearance(dark: Boolean) {
-                val expectedMode = if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
-                composeRule.waitUntil(timeoutMillis = 5_000) {
-                    var mode = 0
-                    scenario.onActivity { mode = it.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK }
-                    mode == expectedMode
-                }
                 scenario.onActivity { assertSame(activity, it) }
                 composeRule.onNodeWithText(note.name).assertIsDisplayed()
                 editor.assertIsDisplayed()
@@ -135,7 +164,7 @@ class GitNoteDeviceTest {
                 assertEquals(dark, background < 0.5f)
             }
             fun switchAppearance(dark: Boolean) {
-                nightModeCommand(if (dark) "cmd uimode night yes" else "cmd uimode night no")
+                setDeviceAppearance(dark)
                 assertAppearance(dark)
             }
 
@@ -148,6 +177,11 @@ class GitNoteDeviceTest {
                 save.assertIsNotEnabled()
                 assertArrayEquals(original, note.readBytes())
                 assertFalse(engine.isDirty(workspace))
+                composeRule.onNodeWithContentDescription("Bold").assertIsDisplayed()
+                composeRule.onNodeWithContentDescription("View raw Markdown").performClick()
+                composeRule.onNode(hasText(original.decodeToString().trimEnd(), substring = true) and !hasSetTextAction())
+                    .assertIsDisplayed()
+                composeRule.onNodeWithText("Done").performClick()
             }
 
             editor.performTextInputSelection(TextRange(0))
@@ -168,6 +202,18 @@ class GitNoteDeviceTest {
             workspace.directory.deleteRecursively()
             preferences.edit().putString("appearance", previousAppearance).commit()
             nightModeCommand("cmd uimode night $previousNightMode")
+        }
+    }
+
+    private fun setDeviceAppearance(dark: Boolean) {
+        nightModeCommand(if (dark) "cmd uimode night yes" else "cmd uimode night no")
+        val expectedMode = if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            var mode = 0
+            composeRule.activityRule.scenario.onActivity {
+                mode = it.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+            }
+            mode == expectedMode
         }
     }
 
