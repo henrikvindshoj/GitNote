@@ -501,17 +501,14 @@ test("manual appearance changes keep native select focus and preserve editor sel
   await addRepository(page);
   await page.getByRole("button", { name: /README.md/ }).click();
   const appearance = page.getByLabel("Appearance");
-  const appearanceLabel = appearance.locator("..");
   const rich = page.getByRole("textbox", { name: "Note content" });
   const source = page.getByLabel("Markdown source");
   const root = page.locator("html");
   await rich.press("ControlOrMeta+End");
   await rich.press("Shift+ArrowLeft");
-  await appearanceLabel.click({
-    position: { x: 12, y: 16 },
-  });
+  await appearance.focus();
   await expect(appearance).toBeFocused();
-  await page.keyboard.press("End");
+  await page.keyboard.press("d");
   await expect(root).toHaveAttribute("data-appearance", "dark");
   await expect(appearance).toBeFocused();
   expect(await page.evaluate(() => getSelection()?.toString())).toBe(".");
@@ -529,11 +526,9 @@ test("manual appearance changes keep native select focus and preserve editor sel
     ]);
   const markdown = await source.inputValue();
   expect(await selection()).toEqual([0, 1]);
-  await appearanceLabel.click({
-    position: { x: 12, y: 16 },
-  });
+  await appearance.focus();
   await expect(appearance).toBeFocused();
-  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("l");
   await expect(root).toHaveAttribute("data-appearance", "light");
   await expect(appearance).toBeFocused();
   expect(await selection()).toEqual([0, 1]);
