@@ -1,22 +1,55 @@
 import SwiftUI
 import UIKit
 
+@MainActor
+final class MarkdownEditorSession: ObservableObject {
+    @Published var text = ""
+    @Published private var lastSavedText: String?
+    @Published private(set) var isSaving = false
+
+    var loaded: Bool { lastSavedText != nil }
+    var isDirty: Bool { loaded && text != lastSavedText }
+
+    func load(using model: AppModel, file: MarkdownFile, workspace: Workspace) async -> Bool {
+        guard !loaded else { return true }
+        guard let contents = await model.read(file, in: workspace) else { return false }
+        text = contents
+        lastSavedText = contents
+        return true
+    }
+
+    func save(using model: AppModel, file: MarkdownFile, workspace: Workspace) async {
+        guard isDirty, !isSaving else { return }
+        let contents = text
+        isSaving = true
+        defer { isSaving = false }
+        if await model.save(contents, to: file, in: workspace) {
+            lastSavedText = contents
+        }
+    }
+}
+
 struct MarkdownEditorView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     let workspace: Workspace
     let file: MarkdownFile
-    @State private var text = ""
+    @StateObject private var session: MarkdownEditorSession
     @State private var editorCommand: MarkdownEditorCommand?
-    @State private var lastSavedText = ""
-    @State private var loaded = false
-    @State private var isSaving = false
     @State private var showingRawMarkdown = false
     @State private var showingDestinationPrompt = false
     @State private var destination = "https://"
     @State private var destinationAction: MarkdownFormatAction = .link
 
-    private var isDirty: Bool { loaded && text != lastSavedText }
+    init(
+        workspace: Workspace,
+        file: MarkdownFile,
+        session: @autoclosure @escaping () -> MarkdownEditorSession = MarkdownEditorSession()
+    ) {
+        self.workspace = workspace
+        self.file = file
+        _session = StateObject(wrappedValue: session())
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,12 +64,12 @@ struct MarkdownEditorView: View {
             }
             Divider()
 
-            if !loaded {
+            if !session.loaded {
                 ProgressView("Opening note…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 RichMarkdownDocumentView(
-                    markdown: $text,
+                    markdown: $session.text,
                     command: $editorCommand,
                     imageContext: MarkdownImageContext(
                         repositoryRoot: model.repositoryURL(for: workspace),
@@ -59,15 +92,15 @@ struct MarkdownEditorView: View {
                 }
 
                 Button {
-                    save()
+                    Task { await session.save(using: model, file: file, workspace: workspace) }
                 } label: {
-                    if isSaving { ProgressView() } else { Text("Save") }
+                    if session.isSaving { ProgressView() } else { Text("Save") }
                 }
-                .disabled(!isDirty || isSaving)
+                .disabled(!session.isDirty || session.isSaving)
             }
         }
         .sheet(isPresented: $showingRawMarkdown) {
-            RawMarkdownView(markdown: text)
+            RawMarkdownView(markdown: session.text)
         }
         .alert(
             destinationAction == .image ? "Add Image" : "Add Link",
@@ -87,25 +120,11 @@ struct MarkdownEditorView: View {
             Text(destinationAction == .image ? "Enter the image URL." : "Enter the link destination.")
         }
         .task {
-            guard let contents = await model.read(file, in: workspace) else {
+            if !(await session.load(using: model, file: file, workspace: workspace)) {
                 dismiss()
-                return
             }
-            text = contents
-            lastSavedText = contents
-            loaded = true
         }
-        .interactiveDismissDisabled(isDirty)
-    }
-
-    private func save() {
-        isSaving = true
-        Task {
-            if await model.save(text, to: file, in: workspace) {
-                lastSavedText = text
-            }
-            isSaving = false
-        }
+        .interactiveDismissDisabled(session.isDirty)
     }
 }
 

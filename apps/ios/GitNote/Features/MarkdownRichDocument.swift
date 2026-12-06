@@ -103,6 +103,7 @@ struct RichMarkdownDocumentView: UIViewRepresentable {
         let style: UIUserInterfaceStyle = colorScheme == .dark ? .dark : .light
         if textView.traitOverrides.userInterfaceStyle != style {
             textView.traitOverrides.userInterfaceStyle = style
+            textView.updateTraitsIfNeeded()
         }
 
         if markdown != coordinator.lastMarkdown {

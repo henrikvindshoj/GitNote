@@ -6,7 +6,6 @@ import Network
 
 @MainActor
 private final class MarkdownEditorHarnessModel: ObservableObject {
-    @Published var colorScheme: ColorScheme = .light
     @Published var markdown = "Select this text"
     @Published var command: MarkdownEditorCommand?
 }
@@ -19,7 +18,6 @@ private struct MarkdownEditorHarness: View {
             markdown: $model.markdown,
             command: $model.command
         )
-        .environment(\.colorScheme, model.colorScheme)
     }
 }
 
@@ -141,39 +139,104 @@ final class WorkspaceDirectoryTests: XCTestCase {
 
 @MainActor
 final class MarkdownRichCodecTests: XCTestCase {
-    func testAppearanceChangePreservesEditorContentAndSelection() throws {
-        let model = MarkdownEditorHarnessModel()
-        let markdown = "Unsaved [link](https://example.com) and `code`"
-        model.markdown = markdown
-        let host = UIHostingController(rootView: MarkdownEditorHarness(model: model))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    func testSystemAppearancePreservesOpenNoteAndUnsavedEdit() async throws {
+        let repository = GitHubRepository(
+            id: 27,
+            name: "appearance",
+            fullName: "tests/appearance",
+            owner: GitHubRepository.Owner(login: "tests"),
+            cloneURL: URL(string: "https://github.com/tests/appearance.git")!,
+            defaultBranch: "main",
+            isPrivate: false,
+            isFork: false,
+            summary: nil,
+            pushedAt: nil
+        )
+        let workspace = Workspace(repository: repository, localFolderName: "AppearanceTests-\(UUID())")
+        let root = WorkspacePaths.repositoryURL(for: workspace)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "Appearance.md")
+        let original = Data("Note with [link](https://example.com) and `code`.".utf8)
+        let git = GitEngine()
+        try await git.initializeRepository(at: root)
+        try original.write(to: url)
+        _ = try await git.commitAll(
+            at: root, message: "Add note", authorName: "GitNote Test", authorEmail: "test@example.com"
+        )
+        let file = MarkdownFile(url: url, relativePath: "Appearance.md")
+        let model = AppModel()
+        let session = MarkdownEditorSession()
+        let host = UIHostingController(rootView:
+            NavigationStack {
+                MarkdownEditorView(workspace: workspace, file: file, session: session)
+            }
+            .environmentObject(model)
+            .preferredColorScheme(AppAppearance.system.colorScheme)
+        )
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKeyWindow = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        window.overrideUserInterfaceStyle = .light
         window.rootViewController = host
         window.makeKeyAndVisible()
-        host.view.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            previousKeyWindow?.makeKey()
+        }
 
-        let textView = try XCTUnwrap(findTextView(in: host.view))
-        XCTAssertEqual(textView.traitCollection.userInterfaceStyle, .light)
-        textView.becomeFirstResponder()
-        let selection = NSRange(location: 0, length: 7)
-        textView.selectedRange = selection
+        try await waitForAppearanceUpdate { self.findTextView(in: host.view) != nil }
+        let editor = try XCTUnwrap(findTextView(in: host.view))
+        XCTAssertEqual(editor.traitCollection.userInterfaceStyle, .light)
+        XCTAssertFalse(session.isDirty)
 
-        model.colorScheme = .dark
-        waitForViewUpdate()
-        textView.layoutIfNeeded()
+        for style: UIUserInterfaceStyle in [.dark, .light] {
+            window.overrideUserInterfaceStyle = style
+            try await waitForAppearanceUpdate { editor.traitCollection.userInterfaceStyle == style }
+            XCTAssertTrue(findTextView(in: host.view) === editor)
+            XCTAssertFalse(session.isDirty)
+            XCTAssertEqual(try Data(contentsOf: url), original)
+            let changes = try await git.changes(at: root)
+            XCTAssertTrue(changes.isEmpty)
+        }
 
-        XCTAssertTrue(findTextView(in: host.view) === textView)
-        XCTAssertEqual(textView.traitCollection.userInterfaceStyle, .dark)
-        XCTAssertEqual(textView.selectedRange, selection)
-        XCTAssertEqual(model.markdown, markdown)
+        XCTAssertTrue(editor.becomeFirstResponder())
+        editor.selectedRange = NSRange(location: 0, length: 0)
+        editor.insertText("Edited ")
+        let edited = "Edited Note with [link](https://example.com) and `code`."
+        XCTAssertEqual(session.text, edited)
+        XCTAssertTrue(session.isDirty)
+        let selection = NSRange(location: 0, length: 6)
+        editor.selectedRange = selection
 
-        model.colorScheme = .light
-        waitForViewUpdate()
-        textView.layoutIfNeeded()
+        for style: UIUserInterfaceStyle in [.dark, .light] {
+            window.overrideUserInterfaceStyle = style
+            try await waitForAppearanceUpdate { editor.traitCollection.userInterfaceStyle == style }
+            XCTAssertTrue(findTextView(in: host.view) === editor)
+            XCTAssertEqual(editor.selectedRange, selection)
+            XCTAssertEqual(session.text, edited)
+            XCTAssertTrue(session.isDirty)
+            XCTAssertEqual(try Data(contentsOf: url), original)
+        }
 
-        XCTAssertTrue(findTextView(in: host.view) === textView)
-        XCTAssertEqual(textView.traitCollection.userInterfaceStyle, .light)
-        XCTAssertEqual(textView.selectedRange, selection)
-        XCTAssertEqual(model.markdown, markdown)
+        await session.save(using: model, file: file, workspace: workspace)
+        XCTAssertFalse(session.isDirty)
+        XCTAssertEqual(try Data(contentsOf: url), Data(edited.utf8))
+        let changes = try await git.changes(at: root)
+        XCTAssertEqual(changes.map(\.path), [file.relativePath])
+    }
+
+    private func waitForAppearanceUpdate(_ condition: () -> Bool) async throws {
+        for _ in 0..<120 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        throw EditorUpdateError.appearanceUpdateTimedOut
+    }
+
+    private enum EditorUpdateError: Error {
+        case appearanceUpdateTimedOut
     }
 
     func testToolbarCommandFormatsSelectionThroughSwiftUIBridge() throws {
