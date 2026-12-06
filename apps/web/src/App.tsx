@@ -668,7 +668,6 @@ export default function App() {
                   ) : (
                     <div className="no-note">
                       <NotebookPen size={37} strokeWidth={1.4} />
-                      <h2>Make room for a thought.</h2>
                       <p>Open a note, or start something new.</p>
                       <button
                         className="text-button"

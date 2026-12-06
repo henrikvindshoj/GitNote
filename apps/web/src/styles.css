@@ -559,11 +559,6 @@ main {
   color: #c7bdd6;
   margin-bottom: 20px;
 }
-.no-note h2 {
-  font-size: 21px;
-  color: #756982;
-  margin-bottom: 7px;
-}
 .no-note p {
   font-size: 12px;
 }
@@ -1138,21 +1133,15 @@ main > .alert {
     font-size: 11px;
   }
   .notes-layout {
+    flex-direction: column;
     height: auto;
     min-height: calc(100dvh - 280px);
   }
   .file-panel {
     width: 100%;
   }
-  .writing-area {
-    display: none;
-  }
   .has-note .file-panel {
     display: none;
-  }
-  .has-note .writing-area {
-    display: flex;
-    width: 100%;
   }
   .mobile-back {
     display: flex;
