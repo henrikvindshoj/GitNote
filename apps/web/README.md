@@ -25,6 +25,8 @@ See the [Simply.com deployment guide](../../docs/WEB_DEPLOYMENT.md) for the auto
 
 ## Use the app
 
+Use **Appearance** in the sidebar to choose **System**, **Light**, or **Dark**. System follows changes to your device appearance while GitNote is open. Your choice is saved in this browser and works offline.
+
 1. Choose **Add repository** and enter `owner/repository` or its GitHub HTTPS URL. Public repositories require no account.
 2. For private repositories or sync, open **GitHub account**. Supply a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with access to the selected repositories and **Contents: Read and write** permission. Read-only permission is enough for downloads. Organization approval or branch protection rules may restrict writes.
 3. Optionally load and filter repositories available to your account in the Add Repository dialog.

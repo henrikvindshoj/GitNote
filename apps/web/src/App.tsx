@@ -25,6 +25,7 @@ import {
   NotebookPen,
   PanelLeftClose,
   PanelLeftOpen,
+  ChevronRight,
 } from "lucide-react";
 import {
   addPath,
@@ -38,6 +39,7 @@ import {
 } from "./model";
 import { GitHubClient } from "./github";
 import { loadWorkspaces, removeWorkspace, saveWorkspace } from "./storage";
+import AppearanceSelect from "./AppearanceSelect";
 import NoteEditor, { downloadText } from "./NoteEditor";
 
 type Modal = "account" | "add" | "note" | "folder" | "sync" | "remove" | null;
@@ -400,7 +402,11 @@ export default function App() {
             {online ? <Check size={15} /> : <CloudOff size={15} />}{" "}
             {online ? "Local first. Yours, always." : "Offline · keep writing"}
           </div>
+          <AppearanceSelect />
           <button
+            aria-label={
+              user ? `GitHub account: ${user.login}` : "GitHub account"
+            }
             className="account-button"
             disabled={disabled}
             onClick={() => openModal("account")}
@@ -748,6 +754,11 @@ export default function App() {
                       <span className="muted">
                         {n.base === null ? "Added" : "Modified"}
                       </span>
+                      <ChevronRight
+                        className="change-chevron"
+                        size={16}
+                        aria-hidden="true"
+                      />
                     </summary>
                     <div className="diff">
                       <div>
