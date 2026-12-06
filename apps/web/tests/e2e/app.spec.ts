@@ -4,6 +4,7 @@ async function mockGitHub(
   page: Page,
   privateRepository = false,
   repository = "writer/notes",
+  branch = "main",
 ) {
   const writes: { method: string; path: string; body: unknown }[] = [];
   await page.route("https://api.github.com/**", async (route) => {
@@ -25,7 +26,7 @@ async function mockGitHub(
         {
           id: 1,
           full_name: repository,
-          default_branch: "main",
+          default_branch: branch,
           private: true,
         },
       ];
@@ -33,10 +34,10 @@ async function mockGitHub(
       body = {
         id: 1,
         full_name: repository,
-        default_branch: "main",
+        default_branch: branch,
         private: privateRepository,
       };
-    else if (path.endsWith("/git/ref/heads/main"))
+    else if (path.endsWith(`/git/ref/heads/${branch}`))
       body = { object: { sha: "head1" } };
     else if (path.endsWith("/git/commits/head1"))
       body = { tree: { sha: "tree1" } };
@@ -83,9 +84,9 @@ async function mockGitHub(
   });
   return writes;
 }
-async function addRepository(page: Page) {
+async function addRepository(page: Page, repository = "writer/notes") {
   await page.goto("/");
-  await downloadRepository(page);
+  await downloadRepository(page, repository);
 }
 
 async function downloadRepository(page: Page, repository = "writer/notes") {
@@ -388,6 +389,114 @@ test("toggles the sidebar and edits a downloaded private note offline while sign
   expect(githubRequests).toEqual([]);
 });
 
+test.describe("compact repository header", () => {
+  test.use({ hasTouch: true });
+
+  test("fits long names on one row and reveals them without native popovers", async ({
+    page,
+  }) => {
+    const name = "long-repository-name-".repeat(4) + "notes";
+    const branch = "long-default-branch-".repeat(7) + "main";
+    await page.addInitScript(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, "popover");
+      Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
+      Reflect.deleteProperty(HTMLElement.prototype, "hidePopover");
+      Reflect.deleteProperty(HTMLElement.prototype, "togglePopover");
+      Reflect.deleteProperty(
+        HTMLButtonElement.prototype,
+        "popoverTargetElement",
+      );
+      Reflect.deleteProperty(
+        HTMLButtonElement.prototype,
+        "popoverTargetAction",
+      );
+    });
+    await mockGitHub(page, false, `writer/${name}`, branch);
+    await addRepository(page, `writer/${name}`);
+    const header = page.locator("main > header");
+    expect(
+      await page.evaluate(() => "showPopover" in HTMLElement.prototype),
+    ).toBe(false);
+
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height: 840 });
+      await expect(header).toHaveCount(1);
+      expect((await header.boundingBox())!.height).toBeLessThan(90);
+      await expect(
+        page.getByText(/^Your Personal Knowledge Space$/i),
+      ).toHaveCount(0);
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      expect(
+        await header.getByRole("button").evaluateAll((buttons) => {
+          const boxes = buttons.map((button) => button.getBoundingClientRect());
+          return boxes.every(
+            (box, index) =>
+              box.top === boxes[0].top &&
+              box.right <= innerWidth &&
+              (index === 0 || boxes[index - 1].right <= box.left),
+          );
+        }),
+      ).toBe(true);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width);
+    }
+
+    const branchName = header.getByRole("button", {
+      name: `Branch: ${branch}`,
+    });
+    for (const [trigger, kind, value] of [
+      [header.getByRole("button", { name, exact: true }), "Repository", name],
+      [branchName, "Branch", branch],
+    ] as const) {
+      const dialog = page.getByRole("dialog", { name: kind, exact: true });
+      await page.keyboard.press("Tab");
+      await trigger.focus();
+      await expect(trigger).toHaveCSS("outline-style", "solid");
+      await page.keyboard.press("Enter");
+      await expect(dialog.getByText(value, { exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+
+      await trigger.tap();
+      await expect(dialog.getByText(value, { exact: true })).toBeVisible();
+      await dialog.getByRole("button", { name: "Close dialog" }).tap();
+      await expect(dialog).toHaveCount(0);
+    }
+
+    const notes = header.getByRole("button", { name: "Notes 2" });
+    const changes = header.getByRole("button", { name: "Changes 0" });
+    await expect(notes).toHaveAttribute("aria-pressed", "true");
+    await changes.tap();
+    await expect(changes).toHaveAttribute("aria-pressed", "true");
+    await notes.tap();
+    await expect(notes).toHaveAttribute("aria-pressed", "true");
+    const sync = header.getByRole("button", { name: "Sync changes" });
+    await expect(sync).toBeDisabled();
+
+    const download = page.waitForEvent("download");
+    await header.getByRole("button", { name: "Export local notes" }).tap();
+    expect((await download).suggestedFilename()).toBe(
+      `writer-${name}-notes.json`,
+    );
+
+    await page.getByRole("button", { name: /README.md/ }).tap();
+    await page.getByRole("button", { name: "Source", exact: true }).tap();
+    await page.getByLabel("Markdown source").fill("# Pending edit");
+    await expect(sync).toBeEnabled();
+    await branchName.focus();
+    await page.keyboard.press("Tab");
+    await expect(sync).toBeFocused();
+    await expect(sync).toHaveCSS("outline-style", "solid");
+    await expect(sync).toHaveCSS("outline-color", "rgb(255, 255, 255)");
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("dialog", { name: "Sync changes" }),
+    ).toBeVisible();
+  });
+});
+
 test("mobile navigation and removal confirmation work without horizontal overflow", async ({
   page,
 }, testInfo) => {
@@ -434,6 +543,9 @@ test("mobile navigation and removal confirmation work without horizontal overflo
   await expect(
     page.getByRole("button", { name: "Add your first repository" }),
   ).toBeVisible();
+  await expect(page.getByText(/^Your Personal Knowledge Space$/i)).toHaveCount(
+    0,
+  );
 });
 
 test("refuses a changed remote branch and keeps edits available for export", async ({

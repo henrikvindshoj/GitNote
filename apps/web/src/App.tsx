@@ -41,6 +41,41 @@ import { loadWorkspaces, removeWorkspace, saveWorkspace } from "./storage";
 import NoteEditor, { downloadText } from "./NoteEditor";
 
 type Modal = "account" | "add" | "note" | "folder" | "sync" | "remove" | null;
+function HeaderName({
+  kind,
+  name,
+}: {
+  kind: "Repository" | "Branch";
+  name: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const trigger = (
+    <button
+      className="header-name"
+      aria-label={kind === "Branch" ? `Branch: ${name}` : undefined}
+      aria-haspopup="dialog"
+      onClick={() => setOpen(true)}
+    >
+      {kind === "Branch" && <GitBranch size={14} />}
+      <span>{name}</span>
+    </button>
+  );
+  return (
+    <>
+      {kind === "Repository" ? (
+        <h1 className="repository-name">{trigger}</h1>
+      ) : (
+        trigger
+      )}
+      {open && (
+        <Dialog title={kind} close={() => setOpen(false)} busy={false}>
+          <p className="header-name-value">{name}</p>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
 function Dialog({
   title,
   children,
@@ -57,13 +92,17 @@ function Dialog({
   useEffect(() => {
     ref.current?.showModal();
   }, []);
+  function dismiss() {
+    ref.current?.close();
+    close();
+  }
   return (
     <dialog
       ref={ref}
       aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
-        if (!busy) close();
+        if (!busy) dismiss();
       }}
     >
       <div className="dialog-heading">
@@ -72,7 +111,7 @@ function Dialog({
           aria-label="Close dialog"
           className="icon-button"
           disabled={busy}
-          onClick={close}
+          onClick={dismiss}
         >
           <X size={20} />
         </button>
@@ -286,6 +325,23 @@ export default function App() {
         parentPath(p) === directory &&
         fileName(p).toLowerCase().includes(query.toLowerCase()),
     ) ?? [];
+  const sidebarToggle = (
+    <button
+      type="button"
+      className="icon-button sidebar-toggle"
+      aria-controls={sidebarId}
+      aria-expanded={!sidebarCollapsed}
+      aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+      title={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+      onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+    >
+      {sidebarCollapsed ? (
+        <PanelLeftOpen size={20} aria-hidden="true" />
+      ) : (
+        <PanelLeftClose size={20} aria-hidden="true" />
+      )}
+    </button>
+  );
   return (
     <div className={`app-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
       <aside id={sidebarId} className="sidebar">
@@ -368,45 +424,89 @@ export default function App() {
         </div>
       </aside>
       <main>
-        <header className="main-header">
-          <div className="main-header-title">
-            <button
-              type="button"
-              className="icon-button sidebar-toggle"
-              aria-controls={sidebarId}
-              aria-expanded={!sidebarCollapsed}
-              aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
-              title={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
-              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-            >
-              {sidebarCollapsed ? (
-                <PanelLeftOpen size={20} aria-hidden="true" />
-              ) : (
-                <PanelLeftClose size={20} aria-hidden="true" />
-              )}
-            </button>
-            <div>
-              <span className="eyebrow">YOUR PERSONAL KNOWLEDGE SPACE</span>
-              <h1>
-                {workspace
-                  ? workspace.fullName.split("/")[1]
-                  : "A little space for big ideas."}
-              </h1>
+        {workspace ? (
+          <header className="repository-bar">
+            {sidebarToggle}
+            <HeaderName
+              kind="Repository"
+              name={workspace.fullName.split("/")[1]}
+            />
+            <div className="tabs">
+              <button
+                className={pane === "notes" ? "selected" : ""}
+                aria-pressed={pane === "notes"}
+                onClick={() => setPane("notes")}
+              >
+                <FileText size={16} />
+                Notes <span>{workspace.notes.length}</span>
+              </button>
+              <button
+                className={pane === "changes" ? "selected" : ""}
+                aria-pressed={pane === "changes"}
+                onClick={() => setPane("changes")}
+              >
+                <GitBranch size={16} />
+                Changes <span>{dirty.length}</span>
+              </button>
             </div>
-          </div>
-          {workspace && (
+            <div className="branch">
+              <HeaderName kind="Branch" name={workspace.branch} />
+            </div>
             <button
-              className="primary"
+              className="primary sync-button"
+              aria-label="Sync changes"
+              title="Sync changes"
               disabled={disabled || !online || !dirty.length}
               onClick={() => openModal("sync")}
             >
-              <RefreshCw size={16} /> Sync changes{" "}
+              <RefreshCw size={16} />
+              <span className="sync-label">Sync changes</span>
               {dirty.length > 0 && (
                 <span className="button-count">{dirty.length}</span>
               )}
             </button>
-          )}
-        </header>
+            <button
+              className="icon-button"
+              title="Export local notes as JSON"
+              aria-label="Export local notes"
+              onClick={() =>
+                downloadText(
+                  `${workspace.fullName.replace("/", "-")}-notes.json`,
+                  JSON.stringify(
+                    {
+                      repository: workspace.fullName,
+                      branch: workspace.branch,
+                      notes: workspace.notes.map(({ path, content }) => ({
+                        path,
+                        content,
+                      })),
+                      directories: workspace.directories,
+                    },
+                    null,
+                    2,
+                  ),
+                  "application/json",
+                )
+              }
+            >
+              <Download size={17} />
+            </button>
+            <button
+              className="icon-button danger"
+              title="Remove local copy"
+              aria-label="Remove local copy"
+              disabled={disabled}
+              onClick={() => openModal("remove")}
+            >
+              <Trash2 size={16} />
+            </button>
+          </header>
+        ) : (
+          <header className="main-header">
+            {sidebarToggle}
+            <h1>A little space for big ideas.</h1>
+          </header>
+        )}
         {!modal && error && (
           <div className="alert error" role="alert">
             {error}
@@ -473,65 +573,6 @@ export default function App() {
           </div>
         ) : (
           <>
-            <div className="repository-bar">
-              <div className="tabs">
-                <button
-                  className={pane === "notes" ? "selected" : ""}
-                  onClick={() => setPane("notes")}
-                >
-                  <FileText size={16} />
-                  Notes <span>{workspace.notes.length}</span>
-                </button>
-                <button
-                  className={pane === "changes" ? "selected" : ""}
-                  onClick={() => setPane("changes")}
-                >
-                  <GitBranch size={16} />
-                  Changes <span>{dirty.length}</span>
-                </button>
-              </div>
-              <div className="repo-actions">
-                <span className="branch">
-                  <GitBranch size={14} />
-                  {workspace.branch}
-                </span>
-                <button
-                  className="icon-button"
-                  title="Export local notes as JSON"
-                  aria-label="Export local notes"
-                  onClick={() =>
-                    downloadText(
-                      `${workspace.fullName.replace("/", "-")}-notes.json`,
-                      JSON.stringify(
-                        {
-                          repository: workspace.fullName,
-                          branch: workspace.branch,
-                          notes: workspace.notes.map(({ path, content }) => ({
-                            path,
-                            content,
-                          })),
-                          directories: workspace.directories,
-                        },
-                        null,
-                        2,
-                      ),
-                      "application/json",
-                    )
-                  }
-                >
-                  <Download size={17} />
-                </button>
-                <button
-                  className="icon-button danger"
-                  title="Remove local copy"
-                  aria-label="Remove local copy"
-                  disabled={disabled}
-                  onClick={() => openModal("remove")}
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            </div>
             {pane === "notes" ? (
               <div className={`notes-layout ${note ? "has-note" : ""}`}>
                 <section className="file-panel" aria-label="Files">
