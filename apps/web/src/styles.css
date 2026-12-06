@@ -278,6 +278,17 @@ main {
   .sidebar-collapsed .sidebar {
     display: none;
   }
+  .main-header-title,
+  .main-header-title > div {
+    min-width: 0;
+  }
+  .main-header-title > div {
+    overflow-wrap: anywhere;
+  }
+  .sidebar-toggle,
+  .main-header > .primary {
+    flex-shrink: 0;
+  }
 }
 .primary {
   background: #6256ce;

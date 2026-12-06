@@ -1,6 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
 
-async function mockGitHub(page: Page, privateRepository = false) {
+async function mockGitHub(
+  page: Page,
+  privateRepository = false,
+  repository = "writer/notes",
+) {
   const writes: { method: string; path: string; body: unknown }[] = [];
   await page.route("https://api.github.com/**", async (route) => {
     const request = route.request();
@@ -20,15 +24,15 @@ async function mockGitHub(page: Page, privateRepository = false) {
       body = [
         {
           id: 1,
-          full_name: "writer/notes",
+          full_name: repository,
           default_branch: "main",
           private: true,
         },
       ];
-    else if (path === "/repos/writer/notes")
+    else if (path === `/repos/${repository}`)
       body = {
         id: 1,
-        full_name: "writer/notes",
+        full_name: repository,
         default_branch: "main",
         private: privateRepository,
       };
@@ -84,17 +88,40 @@ async function addRepository(page: Page) {
   await downloadRepository(page);
 }
 
-async function downloadRepository(page: Page) {
+async function downloadRepository(page: Page, repository = "writer/notes") {
   await page.getByRole("button", { name: "Add your first repository" }).click();
-  await page.getByLabel("Repository address").fill("writer/notes");
+  await page.getByLabel("Repository address").fill(repository);
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "Add repository", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: "notes", exact: true }),
+    page.getByRole("heading", { name: repository.split("/")[1], exact: true }),
   ).toBeVisible();
 }
+
+test("the desktop header controls fit beside a long repository name at 761 pixels", async ({
+  page,
+}) => {
+  const repository = `writer/${"notes".repeat(12)}`;
+  await page.setViewportSize({ width: 761, height: 900 });
+  await mockGitHub(page, false, repository);
+  await page.goto("/");
+  await downloadRepository(page, repository);
+
+  const hideSidebar = page.getByRole("button", { name: "Hide sidebar" });
+  const showSidebar = page.getByRole("button", { name: "Show sidebar" });
+  const sync = page.getByRole("button", { name: /^Sync changes/ });
+
+  await expect(hideSidebar).toBeInViewport({ ratio: 1 });
+  await expect(sync).toBeInViewport({ ratio: 1 });
+  await hideSidebar.click();
+  await expect(showSidebar).toBeInViewport({ ratio: 1 });
+  await expect(sync).toBeInViewport({ ratio: 1 });
+  await showSidebar.click();
+  await expect(hideSidebar).toBeInViewport({ ratio: 1 });
+  await expect(sync).toBeInViewport({ ratio: 1 });
+});
 
 test("the desktop sidebar is keyboard accessible and yields space to the open note", async ({
   page,
