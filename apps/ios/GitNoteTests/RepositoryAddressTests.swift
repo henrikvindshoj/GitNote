@@ -159,6 +159,7 @@ final class MarkdownRichCodecTests: XCTestCase {
 
         model.colorScheme = .dark
         waitForViewUpdate()
+        textView.layoutIfNeeded()
 
         XCTAssertTrue(findTextView(in: host.view) === textView)
         XCTAssertEqual(textView.traitCollection.userInterfaceStyle, .dark)
@@ -167,7 +168,9 @@ final class MarkdownRichCodecTests: XCTestCase {
 
         model.colorScheme = .light
         waitForViewUpdate()
+        textView.layoutIfNeeded()
 
+        XCTAssertTrue(findTextView(in: host.view) === textView)
         XCTAssertEqual(textView.traitCollection.userInterfaceStyle, .light)
         XCTAssertEqual(textView.selectedRange, selection)
         XCTAssertEqual(model.markdown, markdown)

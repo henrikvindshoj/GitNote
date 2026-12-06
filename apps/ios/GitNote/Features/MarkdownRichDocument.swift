@@ -79,7 +79,7 @@ struct RichMarkdownDocumentView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UITextView {
         let textView = UITextView()
-        textView.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
+        textView.traitOverrides.userInterfaceStyle = colorScheme == .dark ? .dark : .light
         textView.delegate = context.coordinator
         textView.adjustsFontForContentSizeCategory = true
         textView.backgroundColor = .clear
@@ -101,8 +101,8 @@ struct RichMarkdownDocumentView: UIViewRepresentable {
 
         // Resolve UIKit's dynamic text colors in the same appearance as SwiftUI.
         let style: UIUserInterfaceStyle = colorScheme == .dark ? .dark : .light
-        if textView.overrideUserInterfaceStyle != style {
-            textView.overrideUserInterfaceStyle = style
+        if textView.traitOverrides.userInterfaceStyle != style {
+            textView.traitOverrides.userInterfaceStyle = style
         }
 
         if markdown != coordinator.lastMarkdown {
