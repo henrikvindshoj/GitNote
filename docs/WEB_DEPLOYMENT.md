@@ -1,6 +1,6 @@
 # Deploy GitNote Web on Simply.com
 
-GitNote Web is published at `https://git-note.vindshoej.dk/`. The deployment workflow tests the locked npm install with the dependency audit, formatting, unit tests, type checking, production build, and Playwright. A separate production job downloads that run's checked `apps/web/dist/` artifact. The existing Web workflow continues to run independently.
+GitNote Web's production origin is `https://git-note.vindshoej.dk/`. The deployment workflow tests the locked npm install with the dependency audit, formatting, unit tests, type checking, production build, and Playwright. A separate production job downloads that run's checked `apps/web/dist/` artifact. The existing Web workflow continues to run independently.
 
 ## One-time hosting setup
 
@@ -24,7 +24,7 @@ Create an environment named `production` in **Settings → Environments**. Restr
 
 After setup, push to the default branch or select it under **Actions → Deploy GitNote Web → Run workflow**. Pull requests and other branches run applicable checks. Only a successful, enabled default-branch run can reach publication, and the deploy job checks the current default-branch head before connecting. FTP credentials are available only in the publishing step. The app needs no GitHub token in CI or in its build.
 
-Before opening the FTPS connection, the deploy job verifies the redirect, all three HTTPS responses, the security headers, and the worker MIME type. It uploads and removes a unique probe to check the folder mapping, stages all production files, then renames them into place with `index.html` last. After publishing, it rechecks the redirect and the response policy and compares the HTTPS bodies with the artifact. The deployment uploads only app files, leaving the host-managed `.htaccess` in place. Existing hashed files remain available for older clients. Publication uses per-file renames, so an interrupted rename sequence can leave a partial release. Retry the current default-branch run after fixing the reported failure, or merge a revert to restore a previous build through the same gate. Set `SIMPLY_DEPLOY_ENABLED=false` to prevent future runs from deploying.
+Before opening the FTPS connection, the deploy job verifies the redirect, all three HTTPS responses, the security headers, and the worker MIME type. It uploads and removes a unique probe to check the folder mapping, stages all production files, then renames them into place with `index.html` last. After publishing, it rechecks the redirect and the response policy and compares every published file served over HTTPS with the artifact. The deployment uploads only app files, leaving the host-managed `.htaccess` in place. Existing hashed files remain available for older clients. Publication uses per-file renames, so an interrupted rename sequence can leave a partial release. Retry the current default-branch run after fixing the reported failure, or merge a revert to restore a previous build through the same gate. Set `SIMPLY_DEPLOY_ENABLED=false` to prevent future runs from deploying.
 
 ## First-deployment acceptance
 

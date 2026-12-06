@@ -139,7 +139,8 @@ class DeploymentTests(unittest.TestCase):
                 headers[key] = value
             worker = path.startswith("/sw.js?")
             headers["Content-Type"] = "text/javascript" if worker else "text/html"
-            return headers, self.files["sw.js" if worker else "index.html"]
+            name = path.split("?", 1)[0].lstrip("/") or "index.html"
+            return headers, self.files[name]
 
         fetch.side_effect = respond
         simply.verify_release(policy, "proof", self.files)
@@ -147,7 +148,15 @@ class DeploymentTests(unittest.TestCase):
             call("/?gitnote-deploy=proof"),
             call("/index.html?gitnote-deploy=proof"),
             call("/sw.js?gitnote-deploy=proof"),
+            call("/assets/editor.hash.js?gitnote-deploy=proof"),
         ])
+
+        fetch.side_effect = [
+            respond("/?"), respond("/index.html?"), respond("/sw.js?"),
+            (HTTPMessage(), b"stale asset"),
+        ]
+        with self.assertRaisesRegex(ValueError, "checked build at /assets/editor"):
+            simply.verify_release(policy, "proof", self.files)
 
         headers, body = respond("/sw.js?")
         headers.replace_header("Content-Type", "text/html")

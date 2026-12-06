@@ -101,6 +101,12 @@ def verify_release(policy, nonce, files=None):
         ):
             raise ValueError("The service worker must be served as JavaScript.")
 
+    if files is not None:
+        for name in sorted(files.keys() - {"index.html", "sw.js"}):
+            _, body = fetch(f"/{name}?gitnote-deploy={nonce}")
+            if body != files[name]:
+                raise ValueError(f"HTTPS body differs from the checked build at /{name}.")
+
 
 def publish(ftp, files, remote, nonce):
     probe = f"gitnote-deploy-{nonce}.txt"
