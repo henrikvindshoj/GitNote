@@ -139,19 +139,107 @@ final class WorkspaceDirectoryTests: XCTestCase {
 
 @MainActor
 final class MarkdownRichCodecTests: XCTestCase {
-    func testToolbarCommandFormatsSelectionThroughSwiftUIBridge() throws {
+    func testSystemAppearancePreservesOpenNoteAndUnsavedEdit() async throws {
+        let repository = GitHubRepository(
+            id: 27,
+            name: "appearance",
+            fullName: "tests/appearance",
+            owner: GitHubRepository.Owner(login: "tests"),
+            cloneURL: URL(string: "https://github.com/tests/appearance.git")!,
+            defaultBranch: "main",
+            isPrivate: false,
+            isFork: false,
+            summary: nil,
+            pushedAt: nil
+        )
+        let workspace = Workspace(repository: repository, localFolderName: "AppearanceTests-\(UUID())")
+        let root = WorkspacePaths.repositoryURL(for: workspace)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "Appearance.md")
+        let original = Data("Note with [link](https://example.com) and `code`.".utf8)
+        let git = GitEngine()
+        try await git.initializeRepository(at: root)
+        try original.write(to: url)
+        _ = try await git.commitAll(
+            at: root, message: "Add note", authorName: "GitNote Test", authorEmail: "test@example.com"
+        )
+        let file = MarkdownFile(url: url, relativePath: "Appearance.md")
+        let model = AppModel()
+        let session = MarkdownEditorSession()
+        let host = UIHostingController(rootView:
+            NavigationStack {
+                MarkdownEditorView(workspace: workspace, file: file, session: session)
+            }
+            .environmentObject(model)
+            .preferredColorScheme(AppAppearance.system.colorScheme)
+        )
+        let (window, previousKeyWindow) = try makeEditorWindow(for: host, style: .light)
+        defer {
+            window.isHidden = true
+            previousKeyWindow?.makeKey()
+        }
+
+        let editor = try await waitForEditor(in: host, window: window)
+        XCTAssertEqual(editor.traitCollection.userInterfaceStyle, .light)
+        XCTAssertFalse(session.isDirty)
+
+        for style: UIUserInterfaceStyle in [.dark, .light] {
+            window.overrideUserInterfaceStyle = style
+            try await waitForEditorUpdate("the editor appearance to change") {
+                editor.traitCollection.userInterfaceStyle == style
+            }
+            XCTAssertTrue(findTextView(in: host.view) === editor)
+            XCTAssertFalse(session.isDirty)
+            XCTAssertEqual(try Data(contentsOf: url), original)
+            let changes = try await git.changes(at: root)
+            XCTAssertTrue(changes.isEmpty)
+        }
+
+        XCTAssertTrue(editor.becomeFirstResponder())
+        editor.selectedRange = NSRange(location: 0, length: 0)
+        editor.insertText("Edited ")
+        let edited = "Edited Note with [link](https://example.com) and `code`."
+        XCTAssertEqual(session.text, edited)
+        XCTAssertTrue(session.isDirty)
+        let selection = NSRange(location: 0, length: 6)
+        editor.selectedRange = selection
+
+        for style: UIUserInterfaceStyle in [.dark, .light] {
+            window.overrideUserInterfaceStyle = style
+            try await waitForEditorUpdate("the edited note appearance to change") {
+                editor.traitCollection.userInterfaceStyle == style
+            }
+            XCTAssertTrue(findTextView(in: host.view) === editor)
+            XCTAssertEqual(editor.selectedRange, selection)
+            XCTAssertEqual(session.text, edited)
+            XCTAssertTrue(session.isDirty)
+            XCTAssertEqual(try Data(contentsOf: url), original)
+        }
+
+        await session.save(using: model, file: file, workspace: workspace)
+        XCTAssertFalse(session.isDirty)
+        XCTAssertEqual(try Data(contentsOf: url), Data(edited.utf8))
+        let changes = try await git.changes(at: root)
+        XCTAssertEqual(changes.map(\.path), [file.relativePath])
+    }
+
+    func testToolbarCommandFormatsSelectionThroughSwiftUIBridge() async throws {
         let model = MarkdownEditorHarnessModel()
         let host = UIHostingController(rootView: MarkdownEditorHarness(model: model))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        host.view.layoutIfNeeded()
+        let (window, previousKeyWindow) = try makeEditorWindow(for: host)
+        defer {
+            window.isHidden = true
+            previousKeyWindow?.makeKey()
+        }
 
-        let textView = try XCTUnwrap(findTextView(in: host.view))
-        textView.becomeFirstResponder()
+        let textView = try await waitForEditor(in: host, window: window)
+        XCTAssertTrue(textView.becomeFirstResponder())
         textView.selectedRange = NSRange(location: 7, length: 4)
         model.command = MarkdownEditorCommand(action: .bold)
-        waitForViewUpdate()
+        try await waitForEditorUpdate("the bold toolbar command") {
+            model.markdown == "Select **this** text"
+        }
 
         XCTAssertEqual(model.markdown, "Select **this** text")
         let font = try XCTUnwrap(
@@ -160,27 +248,32 @@ final class MarkdownRichCodecTests: XCTestCase {
         XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.traitBold))
 
         model.command = MarkdownEditorCommand(action: .italic)
-        waitForViewUpdate()
+        try await waitForEditorUpdate("the italic toolbar command") {
+            model.markdown == "Select ***this*** text"
+        }
         XCTAssertEqual(model.markdown, "Select ***this*** text")
     }
 
-    func testToolbarRestoresSelectionAfterEditorLosesFocus() throws {
+    func testToolbarRestoresSelectionAfterEditorLosesFocus() async throws {
         let model = MarkdownEditorHarnessModel()
         let host = UIHostingController(rootView: MarkdownEditorHarness(model: model))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        host.view.layoutIfNeeded()
+        let (window, previousKeyWindow) = try makeEditorWindow(for: host)
+        defer {
+            window.isHidden = true
+            previousKeyWindow?.makeKey()
+        }
 
-        let textView = try XCTUnwrap(findTextView(in: host.view))
-        textView.becomeFirstResponder()
+        let textView = try await waitForEditor(in: host, window: window)
+        XCTAssertTrue(textView.becomeFirstResponder())
         textView.selectedRange = NSRange(location: 7, length: 4)
         textView.delegate?.textViewDidChangeSelection?(textView)
-        textView.resignFirstResponder()
+        XCTAssertTrue(textView.resignFirstResponder())
         textView.selectedRange = NSRange(location: 11, length: 0)
 
         model.command = MarkdownEditorCommand(action: .bold)
-        waitForViewUpdate()
+        try await waitForEditorUpdate("the toolbar command to format the restored selection") {
+            model.markdown == "Select **this** text"
+        }
 
         XCTAssertEqual(model.markdown, "Select **this** text")
         XCTAssertEqual(textView.selectedRange, NSRange(location: 7, length: 4))
@@ -285,8 +378,42 @@ final class MarkdownRichCodecTests: XCTestCase {
         return nil
     }
 
-    private func waitForViewUpdate() {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    private func makeEditorWindow(
+        for host: UIViewController,
+        style: UIUserInterfaceStyle = .unspecified
+    ) throws -> (UIWindow, UIWindow?) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = try XCTUnwrap(
+            scenes.first { $0.activationState == .foregroundActive && $0.keyWindow != nil } ?? scenes.first
+        )
+        let previousKeyWindow = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        window.overrideUserInterfaceStyle = style
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        return (window, previousKeyWindow)
+    }
+
+    private func waitForEditor(in host: UIViewController, window: UIWindow) async throws -> UITextView {
+        try await waitForEditorUpdate("an editor in the key window") {
+            window.isKeyWindow && self.findTextView(in: host.view)?.window === window
+        }
+        return try XCTUnwrap(findTextView(in: host.view))
+    }
+
+    private func waitForEditorUpdate(_ description: String, _ condition: () -> Bool) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(5)
+        while !condition() {
+            guard clock.now < deadline else { throw EditorUpdateError.timedOut(description) }
+            try await Task.sleep(for: .milliseconds(16))
+        }
+    }
+
+    private enum EditorUpdateError: Error {
+        case timedOut(String)
     }
 }
 

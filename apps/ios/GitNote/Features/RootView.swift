@@ -4,8 +4,11 @@ struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
     @State private var showingAddRepository = false
+    @State private var showingSettings = false
     @State private var showingAccount = false
     @State private var workspaceToDelete: Workspace?
+
+    @Binding var appearance: AppAppearance
 
     var body: some View {
         NavigationSplitView {
@@ -39,9 +42,12 @@ struct RootView: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItemGroup(placement: .topBarLeading) {
                     Button("Account", systemImage: "person.crop.circle") {
                         showingAccount = true
+                    }
+                    Button("Settings", systemImage: "gearshape") {
+                        showingSettings = true
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -65,6 +71,25 @@ struct RootView: View {
         }
         .sheet(isPresented: $showingAddRepository) {
             AddRepositoryView()
+        }
+        .sheet(isPresented: $showingSettings) {
+            NavigationStack {
+                Form {
+                    Picker("Appearance", selection: $appearance) {
+                        ForEach(AppAppearance.allCases, id: \.self) { option in
+                            Text(option.rawValue).tag(option)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                }
+                .navigationTitle("Settings")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { showingSettings = false }
+                    }
+                }
+            }
+            .preferredColorScheme(appearance.colorScheme)
         }
         .sheet(isPresented: $showingAccount) {
             AccountView()
@@ -130,10 +155,10 @@ private struct WorkspaceRow: View {
             if let changeCount, changeCount > 0 {
                 Text("\(changeCount)")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(.orange, in: Capsule())
+                    .background(.orange.opacity(0.2), in: Capsule())
                     .accessibilityLabel("\(changeCount) uncommitted changes")
             }
         }
