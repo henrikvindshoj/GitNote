@@ -224,6 +224,17 @@ test("works offline after the application shell is cached", async ({
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByText("Offline · keep writing")).toBeVisible();
+  await expect(page.getByText("Make room for a thought.")).toHaveCount(0);
+  const emptyEditor = page.locator(".no-note");
+  await expect(
+    emptyEditor.getByText("Open a note, or start something new."),
+  ).toBeVisible();
+  await emptyEditor.getByRole("button", { name: "New note" }).click();
+  await page.getByLabel("Note path").fill("Offline idea");
+  await page.getByRole("button", { name: "Create note", exact: true }).click();
+  await expect(page.locator(".editor-heading")).toContainText(
+    "Offline idea.md",
+  );
   await page.getByRole("button", { name: /README.md/ }).click();
   await page.getByRole("button", { name: "Source", exact: true }).click();
   await page.getByLabel("Markdown source").fill("# Written offline");
@@ -259,6 +270,14 @@ test("mobile navigation and removal confirmation work without horizontal overflo
   ).toBe(true);
   await page.getByRole("button", { name: "Back to notes" }).click();
   await expect(page.getByLabel("Search this folder")).toBeVisible();
+  await expect(page.getByText("Make room for a thought.")).toHaveCount(0);
+  const emptyEditor = page.locator(".no-note");
+  await expect(
+    emptyEditor.getByText("Open a note, or start something new."),
+  ).toBeVisible();
+  await emptyEditor.getByRole("button", { name: "New note" }).click();
+  await expect(page.getByLabel("Note path")).toBeVisible();
+  await page.getByRole("button", { name: "Close dialog" }).click();
   await page
     .getByRole("button", { name: "Remove local copy", exact: true })
     .click();
