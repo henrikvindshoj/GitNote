@@ -202,7 +202,64 @@ test("the desktop sidebar is keyboard accessible and yields space to the open no
   await page.setViewportSize({ width: 1280, height: 844 });
   await expect(toggle).toHaveAccessibleName("Show sidebar");
   await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "notes", exact: true }),
+  ).toBeVisible();
+  await expect(toggle).toHaveAccessibleName("Show sidebar");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(sidebar).toHaveCount(0);
+  await toggle.click();
+  await page.reload();
   await expect(toggle).toHaveAccessibleName("Hide sidebar");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(sidebar).toBeVisible();
+});
+
+test("restores the empty view sidebar after restarting the browser with the same profile", async ({
+  browser,
+  baseURL,
+}, testInfo) => {
+  for (const expanded of [true, false, true]) {
+    const profile = await browser
+      .browserType()
+      .launchPersistentContext(testInfo.outputPath("sidebar-profile"), {
+        baseURL,
+      });
+    try {
+      const [page] = profile.pages();
+      await page.goto("/");
+      const toggle = page.getByRole("button", {
+        name: expanded ? "Hide sidebar" : "Show sidebar",
+      });
+      await expect(toggle).toHaveAttribute("aria-expanded", String(expanded));
+      await expect(page.locator("aside.sidebar")).toHaveCount(1);
+      if (expanded) {
+        await expect(page.locator("aside.sidebar")).toBeVisible();
+      } else {
+        await expect(page.locator("aside.sidebar")).toBeHidden();
+      }
+      await toggle.click();
+    } finally {
+      await profile.close();
+    }
+  }
+});
+
+test("the sidebar still toggles when local storage is unavailable", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("Storage unavailable", "SecurityError");
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await expect(page.locator("aside.sidebar")).toBeHidden();
+  await page.getByRole("button", { name: "Show sidebar" }).click();
+  await expect(page.locator("aside.sidebar")).toBeVisible();
 });
 
 test("downloads, edits rich text, reviews changes, and keeps exact source across reloads", async ({
@@ -357,7 +414,7 @@ test("connects, discovers repositories, syncs one commit, and never persists the
   await expect(page.getByText("No uncommitted changes")).toBeVisible();
 });
 
-test("toggles the sidebar and edits a downloaded private note offline while signed out", async ({
+test("restores the sidebar and private note edits offline while signed out", async ({
   page,
   context,
 }) => {
@@ -402,12 +459,16 @@ test("toggles the sidebar and edits a downloaded private note offline while sign
   await page.getByRole("button", { name: "Source", exact: true }).click();
   await page.getByLabel("Markdown source").fill("# Written offline");
   await page.getByRole("button", { name: "Hide sidebar" }).click();
-  await page.getByRole("button", { name: "Show sidebar" }).click();
-  await expect(
-    page.getByRole("button", { name: /GitHub account/ }),
-  ).toBeVisible();
   await expect(page.getByText("Saved on this device")).toBeVisible();
   await page.reload();
+  const showSidebar = page.getByRole("button", { name: "Show sidebar" });
+  await expect(showSidebar).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("aside.sidebar")).toBeHidden();
+  await showSidebar.click();
+  await expect(
+    page.getByRole("button", { name: "GitHub account", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Changes 2" })).toBeVisible();
   await expect(root).toHaveCSS("background-color", "rgb(250, 250, 249)");
   await expect(page.getByLabel("Appearance")).toHaveValue("light");
   await page.getByRole("button", { name: /README.md/ }).click();
