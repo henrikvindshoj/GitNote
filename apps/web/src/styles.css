@@ -380,6 +380,30 @@ main {
   gap: 15px;
   border-bottom: 1px solid var(--line);
 }
+.main-header-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.sidebar-toggle {
+  color: var(--accent);
+}
+@media (width > 760px) {
+  .sidebar-collapsed .sidebar {
+    display: none;
+  }
+  .main-header-title,
+  .main-header-title > div {
+    min-width: 0;
+  }
+  .main-header-title > div {
+    overflow-wrap: anywhere;
+  }
+  .sidebar-toggle,
+  .main-header > .primary {
+    flex-shrink: 0;
+  }
+}
 .primary {
   background: var(--primary);
   color: var(--on-primary);
@@ -451,24 +475,68 @@ main {
 }
 .repository-bar {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 0 32px;
+  padding: 5px 24px;
+  min-height: 55px;
+  gap: 8px;
   border-bottom: 1px solid var(--line);
-  min-height: 56px;
-  gap: 12px;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+.repository-name,
+.branch {
+  flex: 0 1 auto;
+  min-width: 44px;
+}
+.repository-name {
+  margin: 0 auto 0 0;
+  font-size: 19px;
+}
+.branch {
+  max-width: 180px;
+  font-size: 12px;
+}
+.header-name {
+  width: 100%;
+  min-height: 40px;
+  gap: 4px;
+  padding: 4px;
+  justify-content: flex-start;
+}
+.header-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.header-name-value {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.repository-bar button:focus-visible {
+  outline-color: var(--focus);
+  outline-offset: -3px;
+}
+.repository-bar .sync-button:focus-visible {
+  outline-color: var(--on-primary);
+}
+.tabs,
+.repository-bar > button {
+  flex-shrink: 0;
 }
 .tabs {
   display: flex;
-  gap: 23px;
-  align-self: stretch;
+  gap: 8px;
 }
 .tabs button {
-  padding: 15px 2px;
+  min-height: 40px;
+  padding: 4px 6px;
   border-radius: 0;
   font-size: 12px;
   color: var(--muted);
   position: relative;
+}
+.repository-bar > button {
+  min-width: 40px;
+  min-height: 40px;
 }
 .tabs button.selected {
   color: var(--accent);
@@ -488,26 +556,11 @@ main {
   border-radius: 5px;
   font-size: 10px;
 }
-.repo-actions {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  color: var(--muted);
-}
-.branch {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  color: var(--muted);
-  margin-right: 10px;
-  overflow-wrap: anywhere;
-}
 .notes-layout {
   display: flex;
   flex: 1;
   min-height: 540px;
-  height: calc(100dvh - 208px);
+  height: calc(100dvh - 90px);
 }
 .file-panel {
   width: 272px;
@@ -648,11 +701,6 @@ main {
 .no-note > svg {
   color: var(--muted);
   margin-bottom: 20px;
-}
-.no-note h2 {
-  font-size: 21px;
-  color: var(--muted);
-  margin-bottom: 7px;
 }
 .no-note p {
   font-size: 12px;
@@ -1154,7 +1202,15 @@ button:disabled,
     width: 230px;
   }
   .repository-bar {
-    padding-inline: 22px;
+    padding-inline: 8px;
+    gap: 4px;
+  }
+  .repository-bar .sync-button {
+    padding: 7px;
+  }
+  .sync-label,
+  .sync-button .button-count {
+    display: none;
   }
   .tiptap {
     padding: 30px;
@@ -1167,6 +1223,9 @@ button:disabled,
   }
 }
 @media (max-width: 760px) {
+  .sidebar-toggle {
+    display: none;
+  }
   .app-shell {
     flex-direction: column;
   }
@@ -1258,43 +1317,48 @@ button:disabled,
     font-size: 8px;
     letter-spacing: 1.1px;
   }
-  .main-header .primary {
-    font-size: 10px;
-    padding: 9px;
-  }
   .repository-bar {
-    padding-inline: 16px;
+    padding-inline: 4px;
+    gap: 2px;
+  }
+  .repository-bar > button {
+    min-width: 32px;
+  }
+  .repository-name,
+  .branch {
+    min-width: 36px;
+  }
+  .repository-name {
+    font-size: 16px;
   }
   .branch {
     max-width: 90px;
-    font-size: 9px;
-    margin: 0;
-  }
-  .repo-actions {
-    gap: 3px;
-  }
-  .tabs {
-    gap: 17px;
-  }
-  .tabs button {
     font-size: 11px;
   }
+  .tabs {
+    gap: 2px;
+  }
+  .tabs button {
+    gap: 4px;
+    padding-inline: 3px;
+    font-size: 11px;
+  }
+  .tabs button svg {
+    display: none;
+  }
+  .tabs button span {
+    padding-inline: 3px;
+  }
   .notes-layout {
+    flex-direction: column;
     height: auto;
-    min-height: calc(100dvh - 280px);
+    min-height: calc(100dvh - 189px);
   }
   .file-panel {
     width: 100%;
   }
-  .writing-area {
-    display: none;
-  }
   .has-note .file-panel {
     display: none;
-  }
-  .has-note .writing-area {
-    display: flex;
-    width: 100%;
   }
   .mobile-back {
     display: flex;
@@ -1363,16 +1427,6 @@ button:disabled,
   }
 }
 @media (max-width: 360px) {
-  .repository-bar {
-    flex-wrap: wrap;
-    column-gap: 8px;
-    row-gap: 0;
-    padding-inline: 12px;
-  }
-  .tabs,
-  .tabs button {
-    gap: 6px;
-  }
   .sidebar-bottom {
     grid-column: 1 / -1;
     grid-row: 2;
