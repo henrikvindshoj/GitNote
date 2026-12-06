@@ -371,6 +371,10 @@ for (const mobile of [false, true]) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto("/");
       await expect(appearance).toBeVisible();
+      await expect(appearance).toBeInViewport({ ratio: 1 });
+      await expect(
+        page.getByRole("button", { name: "GitHub account", exact: true }),
+      ).toBeInViewport({ ratio: 1 });
       await expect(appearance).toHaveValue("system");
       await expect(root).toHaveCSS(
         "background-color",

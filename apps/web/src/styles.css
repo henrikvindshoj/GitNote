@@ -1116,8 +1116,7 @@ button:disabled,
   .sidebar-hint,
   .add-repository,
   .local-first,
-  .account-button strong,
-  .account-button small {
+  .account-button > span:last-child {
     display: none;
   }
   .sidebar-bottom {
@@ -1134,6 +1133,7 @@ button:disabled,
   }
   .account-button {
     padding: 0;
+    width: auto;
   }
   .workspace-list {
     display: flex;
@@ -1261,6 +1261,8 @@ button:disabled,
     font-size: 36px;
   }
   .welcome-features {
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 15px;
     font-size: 9px;
   }
@@ -1280,6 +1282,17 @@ button:disabled,
   .changes-pane summary {
     gap: 8px;
     font-size: 11px;
+  }
+}
+@media (max-width: 360px) {
+  .sidebar-bottom {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-content: space-between;
+  }
+  .sidebar-label,
+  .workspace-list {
+    grid-row: 3;
   }
 }
 @media (prefers-reduced-motion: reduce) {
