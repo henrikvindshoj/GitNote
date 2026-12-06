@@ -504,15 +504,23 @@ test("manual appearance changes keep native select focus and preserve editor sel
   const rich = page.getByRole("textbox", { name: "Note content" });
   const source = page.getByLabel("Markdown source");
   const root = page.locator("html");
-  await rich.press("ControlOrMeta+End");
-  await rich.press("Shift+ArrowLeft");
+  const paragraph = rich.getByText("Start writing here.", { exact: true });
+  await paragraph.click();
+  await paragraph.evaluate((el) => {
+    const text = el.firstChild!;
+    const end = text.textContent!.length;
+    getSelection()?.setBaseAndExtent(text, end - 1, text, end);
+  });
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe(".");
   await appearance.focus();
   await expect(appearance).toBeFocused();
   await page.keyboard.press("d");
   await expect(root).toHaveAttribute("data-appearance", "dark");
   await expect(appearance).toBeFocused();
-  expect(await page.evaluate(() => getSelection()?.toString())).toBe(".");
   await rich.focus();
+  await expect
+    .poll(() => page.evaluate(() => getSelection()?.toString()))
+    .toBe(".");
   await page.keyboard.type("!");
   await expect(rich).toContainText("Start writing here!");
 
