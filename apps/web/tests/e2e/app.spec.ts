@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 
 async function mockGitHub(page: Page) {
   const writes: { method: string; path: string; body: unknown }[] = [];
@@ -476,4 +476,239 @@ test("live System changes preserve dialog input and editor selections", async ({
   await expect(page.getByText("1 changed file waiting")).toBeVisible();
   await page.locator("summary").press("Space");
   await expect(page.locator(".diff")).toContainText("Theme edit");
+});
+
+function contrast(first: string, second: string) {
+  function luminance(color: string) {
+    const channels = color.match(/\d+/g)!.slice(0, 3).map(Number);
+    return channels.reduce((sum, channel, index) => {
+      const srgb = channel / 255;
+      const linear =
+        srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+      return sum + linear * [0.2126, 0.7152, 0.0722][index];
+    }, 0);
+  }
+  const a = luminance(first) + 0.05;
+  const b = luminance(second) + 0.05;
+  return Math.max(a, b) / Math.min(a, b);
+}
+
+async function expectContrast(
+  locator: Locator,
+  property = "color",
+  minimum = 4.5,
+  pseudo?: string,
+  backgroundElement?: "parentElement",
+) {
+  const { foreground, background } = await locator.evaluate(
+    (element, { property, pseudo, backgroundElement }) => {
+      const foreground = getComputedStyle(element, pseudo).getPropertyValue(
+        property,
+      );
+      let surface = backgroundElement ? element[backgroundElement] : element;
+      while (surface) {
+        const background = getComputedStyle(surface).backgroundColor;
+        if (background.startsWith("rgb(")) return { foreground, background };
+        surface = surface.parentElement;
+      }
+      throw new Error("No opaque background");
+    },
+    { property, pseudo, backgroundElement },
+  );
+  expect(
+    contrast(foreground, background),
+    `${locator}: ${foreground} on ${background}`,
+  ).toBeGreaterThanOrEqual(minimum);
+}
+
+async function expectKeyboardFocus(locator: Locator) {
+  await locator.focus();
+  await locator.page().keyboard.press("Shift+Tab");
+  await locator.page().keyboard.press("Tab");
+  await expect(locator).toBeFocused();
+  await expect(locator).toHaveCSS("outline-style", "solid");
+  await expectContrast(locator, "outline-color", 3);
+}
+
+for (const mobile of [false, true]) {
+  test(`appearance contrast and keyboard focus in populated ${mobile ? "mobile" : "desktop"} views`, async ({
+    page,
+  }) => {
+    if (mobile) await page.setViewportSize({ width: 320, height: 720 });
+    await mockGitHub(page);
+    await addRepository(page);
+    const appearance = page.getByLabel("Appearance");
+    const workspace = page.locator(".workspace.active");
+    const search = page.getByLabel("Search this folder");
+    const note = page.getByRole("button", { name: /README.md/ });
+    const write = page.getByRole("button", { name: "Write", exact: true });
+    const source = page.getByRole("button", { name: "Source", exact: true });
+    const editor = page.getByRole("textbox", { name: "Note content" });
+    const changes = page.getByRole("button", { name: /^Changes/ });
+
+    await page
+      .getByRole("button", { name: "New note", exact: true })
+      .first()
+      .click();
+    await page.getByLabel("Note path").fill("appearance");
+    await page
+      .getByRole("button", { name: "Create note", exact: true })
+      .click();
+    await expect(page.locator(".editor-heading")).toContainText(
+      "appearance.md",
+    );
+    if (mobile)
+      await page.getByRole("button", { name: "Back to notes" }).click();
+
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await expect(appearance).toHaveCSS("color-scheme", scheme);
+      await expectContrast(appearance);
+      await expectContrast(appearance, "border-top-color", 3);
+      await expectKeyboardFocus(workspace);
+      await expectContrast(workspace.locator("strong"));
+      await search.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(search).toBeFocused();
+      await expect(page.locator(".search")).toHaveCSS("outline-style", "solid");
+      await expectContrast(page.locator(".search"), "outline-color", 3);
+      await expectContrast(search, "color", 4.5, "::placeholder");
+      await expectKeyboardFocus(note);
+      await note.click();
+      await expectKeyboardFocus(write);
+      await expectKeyboardFocus(source);
+      await expectKeyboardFocus(page.getByRole("button", { name: "Bold" }));
+      await expectContrast(editor);
+      await source.click();
+      const markdown = page.getByLabel("Markdown source");
+      await expectContrast(markdown);
+      await markdown.fill("# Updated note\n\n[GitNote](https://example.com)\n");
+      await write.click();
+      const link = editor.getByRole("link", { name: "GitNote" });
+      await expect(link).toHaveCSS("text-decoration-line", "underline");
+      await expectContrast(link);
+      expect(
+        await editor.evaluate((el) => el.getBoundingClientRect().right),
+      ).toBeLessThanOrEqual(
+        await page.locator("html").evaluate((el) => el.clientWidth),
+      );
+
+      await page.getByRole("button", { name: /GitHub account/ }).click();
+      const dialog = page.getByRole("dialog");
+      const token = page.getByLabel("Personal access token");
+      await expect(token).toHaveCSS("color-scheme", scheme);
+      await expectKeyboardFocus(token);
+      await expectContrast(dialog);
+      await expectContrast(token, "color", 4.5, "::placeholder");
+      await page.keyboard.press("Shift+Tab");
+      const close = dialog.getByRole("button", { name: "Close dialog" });
+      await expect(close).toBeFocused();
+      await expect(close).toHaveCSS("outline-style", "solid");
+      await expectContrast(close, "outline-color", 3);
+      await page.keyboard.press("Escape");
+
+      await changes.click();
+      const row = page.locator("summary").filter({ hasText: "README.md" });
+      await expectKeyboardFocus(row);
+      await row.press("Space");
+      await expectContrast(row.getByText("Modified", { exact: true }));
+      await expectContrast(row.locator(".change-kind"));
+      const added = page
+        .locator("summary")
+        .filter({ hasText: "appearance.md" });
+      await expectContrast(added.getByText("Added", { exact: true }));
+      await expectContrast(added.locator(".change-kind"));
+      const diff = row.locator("..").locator(".diff");
+      await expect(diff).toBeVisible();
+      for (const panel of await diff.locator("h3, pre").all()) {
+        await expectContrast(panel);
+      }
+      expect(
+        await page.locator("html").evaluate((el) => el.scrollWidth),
+      ).toBeLessThanOrEqual(
+        await page.locator("html").evaluate((el) => el.clientWidth),
+      );
+      await page.getByRole("button", { name: /^Notes \d+$/ }).click();
+      if (mobile && (await editor.isVisible())) {
+        await page.getByRole("button", { name: "Back to notes" }).click();
+      }
+    }
+  });
+}
+
+test("selected rows visibly disable during a request in both palettes", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  const workspace = page.locator(".workspace.active");
+  const note = page.getByRole("button", { name: /README.md/ });
+  await note.click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await page.getByLabel("Markdown source").fill("# Pending change");
+  const dot = note.locator(".dirty-dot");
+  await expect(dot).toBeVisible();
+
+  let finishRequest!: () => void;
+  const pendingRequest = new Promise<void>((resolve) => {
+    finishRequest = resolve;
+  });
+  await page.route("https://api.github.com/user", async (route) => {
+    await pendingRequest;
+    await route.fallback();
+  });
+  const background = (row: Locator) =>
+    row.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const enabled = [];
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    enabled.push({
+      scheme,
+      workspace: await background(workspace),
+      note: await background(note),
+    });
+    await expectContrast(
+      dot,
+      "background-color",
+      3,
+      undefined,
+      "parentElement",
+    );
+  }
+
+  await page
+    .getByRole("button", { name: "GitHub account", exact: true })
+    .click();
+  await page.getByLabel("Personal access token").fill("test-token-not-real");
+  await page
+    .getByRole("button", { name: "Connect account", exact: true })
+    .click();
+  try {
+    await expect(workspace).toBeDisabled();
+    await expect(note).toBeDisabled();
+    for (const colors of enabled) {
+      await page.emulateMedia({ colorScheme: colors.scheme });
+      await expect(workspace).not.toHaveCSS(
+        "background-color",
+        colors.workspace,
+      );
+      await expect(note).not.toHaveCSS("background-color", colors.note);
+      for (const row of [workspace, note]) {
+        await expect(row).toHaveCSS("outline-style", "dashed");
+        await expectContrast(row, "outline-color", 3);
+      }
+      await expectContrast(note.locator("span").first());
+      await expectContrast(
+        dot,
+        "background-color",
+        3,
+        undefined,
+        "parentElement",
+      );
+    }
+  } finally {
+    finishRequest();
+  }
+  await expect(note).toBeEnabled();
 });
