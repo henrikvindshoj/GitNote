@@ -136,7 +136,7 @@ button {
   border-radius: 7px;
   padding: 8px 12px;
 }
-button:hover {
+button:enabled:hover {
   background: var(--hover);
 }
 button:focus-visible,
@@ -388,7 +388,7 @@ main {
   padding: 11px 16px;
   box-shadow: 0 2px 3px var(--shadow);
 }
-.primary:hover {
+.primary:enabled:hover {
   background: var(--primary-hover);
 }
 .button-count {
@@ -844,9 +844,9 @@ dialog {
   color: var(--muted);
   opacity: 1;
 }
-.workspace.active:hover,
-.file-row.active:hover,
-.segmented button[aria-pressed="true"]:hover,
+.workspace.active:enabled:hover,
+.file-row.active:enabled:hover,
+.segmented button[aria-pressed="true"]:enabled:hover,
 .changes-pane summary:hover {
   background: var(--hover);
 }
@@ -1016,10 +1016,10 @@ dialog .muted {
   color: var(--on-destructive);
   font-size: 12px;
 }
-.destructive:hover {
+.destructive:enabled:hover {
   background: var(--destructive-hover);
 }
-.danger:hover {
+.danger:enabled:hover {
   color: var(--error);
 }
 .discovery {

@@ -710,6 +710,15 @@ test("selected rows visibly disable during a request in both palettes", async ({
 }) => {
   await mockGitHub(page);
   await addRepository(page);
+  const sync = page.getByRole("button", { name: /Sync changes/ });
+  await expect(sync).toBeDisabled();
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expect(sync).toHaveCSS("color-scheme", scheme);
+    await sync.hover();
+    await expect(sync.and(page.locator(":hover"))).toBeVisible();
+    await expectContrast(sync);
+  }
   const workspace = page.locator(".workspace.active");
   const note = page.getByRole("button", { name: /README.md/ });
   await note.click();
