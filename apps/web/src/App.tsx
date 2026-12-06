@@ -23,6 +23,8 @@ import {
   Trash2,
   ArrowUpRight,
   NotebookPen,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import {
   addPath,
@@ -126,6 +128,8 @@ export default function App() {
   const [directory, setDirectory] = useState("");
   const [query, setQuery] = useState("");
   const [pane, setPane] = useState<"notes" | "changes">("notes");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const sidebarId = useId();
   const [modal, setModal] = useState<Modal>(null);
   const [token, setToken] = useState("");
   const [tokenInput, setTokenInput] = useState("");
@@ -321,9 +325,26 @@ export default function App() {
         parentPath(p) === directory &&
         fileName(p).toLowerCase().includes(query.toLowerCase()),
     ) ?? [];
+  const sidebarToggle = (
+    <button
+      type="button"
+      className="icon-button sidebar-toggle"
+      aria-controls={sidebarId}
+      aria-expanded={!sidebarCollapsed}
+      aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+      title={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+      onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+    >
+      {sidebarCollapsed ? (
+        <PanelLeftOpen size={20} aria-hidden="true" />
+      ) : (
+        <PanelLeftClose size={20} aria-hidden="true" />
+      )}
+    </button>
+  );
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
+    <div className={`app-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
+      <aside id={sidebarId} className="sidebar">
         <a className="brand" href="/" aria-label="GitNote home">
           <span className="brand-icon">
             <BookOpen size={23} />
@@ -405,6 +426,7 @@ export default function App() {
       <main>
         {workspace ? (
           <header className="repository-bar">
+            {sidebarToggle}
             <HeaderName
               kind="Repository"
               name={workspace.fullName.split("/")[1]}
@@ -481,6 +503,7 @@ export default function App() {
           </header>
         ) : (
           <header className="main-header">
+            {sidebarToggle}
             <h1>A little space for big ideas.</h1>
           </header>
         )}
@@ -686,7 +709,6 @@ export default function App() {
                   ) : (
                     <div className="no-note">
                       <NotebookPen size={37} strokeWidth={1.4} />
-                      <h2>Make room for a thought.</h2>
                       <p>Open a note, or start something new.</p>
                       <button
                         className="text-button"

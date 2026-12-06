@@ -1,11 +1,22 @@
 import { test, expect, type Page } from "@playwright/test";
 
-async function mockGitHub(page: Page, name = "notes", branch = "main") {
+async function mockGitHub(
+  page: Page,
+  privateRepository = false,
+  repository = "writer/notes",
+  branch = "main",
+) {
   const writes: { method: string; path: string; body: unknown }[] = [];
   await page.route("https://api.github.com/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     const method = request.method();
+    if (
+      privateRepository &&
+      path.startsWith("/repos/") &&
+      request.headers().authorization !== "Bearer test-token-not-real"
+    )
+      return route.fulfill({ status: 404, json: { message: "Not Found" } });
     if (method !== "GET")
       writes.push({ method, path, body: request.postDataJSON() });
     let body: unknown;
@@ -14,13 +25,18 @@ async function mockGitHub(page: Page, name = "notes", branch = "main") {
       body = [
         {
           id: 1,
-          full_name: "writer/notes",
-          default_branch: "main",
+          full_name: repository,
+          default_branch: branch,
           private: true,
         },
       ];
-    else if (path === `/repos/writer/${name}`)
-      body = { id: 1, full_name: `writer/${name}`, default_branch: branch };
+    else if (path === `/repos/${repository}`)
+      body = {
+        id: 1,
+        full_name: repository,
+        default_branch: branch,
+        private: privateRepository,
+      };
     else if (path.endsWith(`/git/ref/heads/${branch}`))
       body = { object: { sha: "head1" } };
     else if (path.endsWith("/git/commits/head1"))
@@ -68,16 +84,114 @@ async function mockGitHub(page: Page, name = "notes", branch = "main") {
   });
   return writes;
 }
-async function addRepository(page: Page, name = "notes") {
+async function addRepository(page: Page, repository = "writer/notes") {
   await page.goto("/");
+  await downloadRepository(page, repository);
+}
+
+async function downloadRepository(page: Page, repository = "writer/notes") {
   await page.getByRole("button", { name: "Add your first repository" }).click();
-  await page.getByLabel("Repository address").fill(`writer/${name}`);
+  await page.getByLabel("Repository address").fill(repository);
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "Add repository", exact: true })
     .click();
-  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: repository.split("/")[1], exact: true }),
+  ).toBeVisible();
 }
+
+test("the desktop header controls fit beside a long repository name at 761 pixels", async ({
+  page,
+}) => {
+  const repository = `writer/${"notes".repeat(12)}`;
+  await page.setViewportSize({ width: 761, height: 900 });
+  await mockGitHub(page, false, repository);
+  await page.goto("/");
+  await downloadRepository(page, repository);
+
+  const hideSidebar = page.getByRole("button", { name: "Hide sidebar" });
+  const showSidebar = page.getByRole("button", { name: "Show sidebar" });
+  const sync = page.getByRole("button", { name: /^Sync changes/ });
+
+  await expect(hideSidebar).toBeInViewport({ ratio: 1 });
+  await expect(sync).toBeInViewport({ ratio: 1 });
+  await hideSidebar.click();
+  await expect(showSidebar).toBeInViewport({ ratio: 1 });
+  await expect(sync).toBeInViewport({ ratio: 1 });
+  await showSidebar.click();
+  await expect(hideSidebar).toBeInViewport({ ratio: 1 });
+  await expect(sync).toBeInViewport({ ratio: 1 });
+});
+
+test("the desktop sidebar is keyboard accessible and yields space to the open note", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await page.goto("/");
+  const toggle = page.getByRole("button", { name: /^(Hide|Show) sidebar$/ });
+  const sidebar = page.getByRole("complementary");
+  const account = sidebar.getByRole("button", { name: /GitHub account/ });
+  const addFirstRepository = page.getByRole("button", {
+    name: "Add your first repository",
+  });
+
+  await expect(toggle).toHaveAccessibleName("Hide sidebar");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(account).toBeEnabled();
+  await account.focus();
+  await page.keyboard.press("Tab");
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAccessibleName("Show sidebar");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(sidebar).toHaveCount(0);
+  await page.keyboard.press("Tab");
+  await expect(addFirstRepository).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(account).toBeVisible();
+  await expect(
+    sidebar.getByRole("button", { name: "Add repository", exact: true }).last(),
+  ).toBeVisible();
+
+  await downloadRepository(page);
+  await page.getByRole("button", { name: /README.md/ }).click();
+  const editorPane = page.locator(".editor-pane");
+  const originalWidth = (await editorPane.boundingBox())!.width;
+  await toggle.click();
+  expect((await editorPane.boundingBox())!.width).toBeGreaterThan(
+    originalWidth,
+  );
+  await toggle.click();
+  expect((await editorPane.boundingBox())!.width).toBe(originalWidth);
+  await expect(
+    sidebar.getByRole("button", { name: /notes writer/ }),
+  ).toHaveClass(/active/);
+  await expect(page.getByText("No uncommitted changes")).toBeVisible();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(page.getByLabel("Markdown source")).toHaveValue(
+    "# A place for ideas\n\nStart writing here.\n",
+  );
+
+  await toggle.click();
+  await page.setViewportSize({ width: 760, height: 844 });
+  await expect(toggle).toHaveCount(0);
+  await expect(
+    sidebar.getByRole("navigation", { name: "Repositories" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Back to notes" }).click();
+  await expect(page.getByLabel("Search this folder")).toBeVisible();
+
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await expect(toggle).toHaveAccessibleName("Show sidebar");
+  await page.reload();
+  await expect(toggle).toHaveAccessibleName("Hide sidebar");
+});
 
 test("downloads, edits rich text, reviews changes, and keeps exact source across reloads", async ({
   page,
@@ -95,6 +209,9 @@ test("downloads, edits rich text, reviews changes, and keeps exact source across
   await editor.click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" An idea for tomorrow.");
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await page.getByRole("button", { name: "Show sidebar" }).click();
+  await expect(editor).toContainText("An idea for tomorrow.");
   await expect(page.getByText("Saved on this device")).toBeVisible();
   await page.getByRole("button", { name: /^Changes/ }).click();
   await expect(page.getByText("1 changed file waiting")).toBeVisible();
@@ -108,6 +225,11 @@ test("downloads, edits rich text, reviews changes, and keeps exact source across
   await page.getByRole("button", { name: "Source", exact: true }).click();
   const source = "# Exact Markdown\r\n\r\n**Keep this**\n";
   await page.getByLabel("Markdown source").fill(source);
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await page.getByRole("button", { name: "Show sidebar" }).click();
+  await expect(page.getByLabel("Markdown source")).toHaveValue(
+    source.replace(/\r\n/g, "\n"),
+  );
   await expect(page.getByText("Saved on this device")).toBeVisible();
   await page.reload();
   await page.getByRole("button", { name: /README.md/ }).click();
@@ -115,6 +237,8 @@ test("downloads, edits rich text, reviews changes, and keeps exact source across
   await expect(page.getByLabel("Markdown source")).toHaveValue(
     source.replace(/\r\n/g, "\n"),
   );
+  await page.getByRole("button", { name: /^Changes/ }).click();
+  await expect(page.getByText("1 changed file waiting")).toBeVisible();
 });
 
 test("creates nested notes and folders, searches, and preserves advanced Markdown", async ({
@@ -208,23 +332,51 @@ test("connects, discovers repositories, syncs one commit, and never persists the
   await expect(page.getByText("No uncommitted changes")).toBeVisible();
 });
 
-test("works offline after the application shell is cached", async ({
+test("toggles the sidebar and edits a downloaded private note offline while signed out", async ({
   page,
   context,
 }) => {
-  await mockGitHub(page);
-  await addRepository(page);
+  await mockGitHub(page, true);
+  await page.goto("/");
+  await page.getByRole("button", { name: /GitHub account/ }).click();
+  await page.getByLabel("Personal access token").fill("test-token-not-real");
+  await page
+    .getByRole("button", { name: "Connect account", exact: true })
+    .click();
+  await expect(page.getByText("Connected as writer.")).toBeVisible();
+  await downloadRepository(page);
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
   });
   await page.reload();
   await expect(page.getByRole("button", { name: /README.md/ })).toBeVisible();
   await context.setOffline(true);
+  const githubRequests: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).hostname === "api.github.com")
+      githubRequests.push(request.url());
+  });
   await page.reload();
   await expect(page.getByText("Offline · keep writing")).toBeVisible();
+  await expect(page.getByText("Make room for a thought.")).toHaveCount(0);
+  const emptyEditor = page.locator(".no-note");
+  await expect(
+    emptyEditor.getByText("Open a note, or start something new."),
+  ).toBeVisible();
+  await emptyEditor.getByRole("button", { name: "New note" }).click();
+  await page.getByLabel("Note path").fill("Offline idea");
+  await page.getByRole("button", { name: "Create note", exact: true }).click();
+  await expect(page.locator(".editor-heading")).toContainText(
+    "Offline idea.md",
+  );
   await page.getByRole("button", { name: /README.md/ }).click();
   await page.getByRole("button", { name: "Source", exact: true }).click();
   await page.getByLabel("Markdown source").fill("# Written offline");
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await page.getByRole("button", { name: "Show sidebar" }).click();
+  await expect(
+    page.getByRole("button", { name: /GitHub account/ }),
+  ).toBeVisible();
   await expect(page.getByText("Saved on this device")).toBeVisible();
   await page.reload();
   await page.getByRole("button", { name: /README.md/ }).click();
@@ -234,6 +386,7 @@ test("works offline after the application shell is cached", async ({
   await expect(
     page.getByRole("button", { name: /^Sync changes/ }),
   ).toBeDisabled();
+  expect(githubRequests).toEqual([]);
 });
 
 test.describe("compact repository header", () => {
@@ -258,8 +411,8 @@ test.describe("compact repository header", () => {
         "popoverTargetAction",
       );
     });
-    await mockGitHub(page, name, branch);
-    await addRepository(page, name);
+    await mockGitHub(page, false, `writer/${name}`, branch);
+    await addRepository(page, `writer/${name}`);
     const header = page.locator("main > header");
     expect(
       await page.evaluate(() => "showPopover" in HTMLElement.prototype),
@@ -365,6 +518,14 @@ test("mobile navigation and removal confirmation work without horizontal overflo
   ).toBe(true);
   await page.getByRole("button", { name: "Back to notes" }).click();
   await expect(page.getByLabel("Search this folder")).toBeVisible();
+  await expect(page.getByText("Make room for a thought.")).toHaveCount(0);
+  const emptyEditor = page.locator(".no-note");
+  await expect(
+    emptyEditor.getByText("Open a note, or start something new."),
+  ).toBeVisible();
+  await emptyEditor.getByRole("button", { name: "New note" }).click();
+  await expect(page.getByLabel("Note path")).toBeVisible();
+  await page.getByRole("button", { name: "Close dialog" }).click();
   await page
     .getByRole("button", { name: "Remove local copy", exact: true })
     .click();
@@ -435,6 +596,9 @@ test("reports failed persistence without claiming edits were saved", async ({
   await page.getByRole("button", { name: /README.md/ }).click();
   await page.getByRole("button", { name: "Source", exact: true }).click();
   await page.getByLabel("Markdown source").fill("# Still in memory");
+  await expect(page.getByRole("alert")).toContainText("Could not save");
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await page.getByRole("button", { name: "Show sidebar" }).click();
   await expect(page.getByRole("alert")).toContainText("Could not save");
   await expect(page.getByText("Not saved — export your notes")).toBeVisible();
   await expect(page.getByLabel("Markdown source")).toHaveValue(
