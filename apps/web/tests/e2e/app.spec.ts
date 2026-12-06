@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-async function mockGitHub(page: Page) {
+async function mockGitHub(page: Page, name = "notes", branch = "main") {
   const writes: { method: string; path: string; body: unknown }[] = [];
   await page.route("https://api.github.com/**", async (route) => {
     const request = route.request();
@@ -19,9 +19,9 @@ async function mockGitHub(page: Page) {
           private: true,
         },
       ];
-    else if (path === "/repos/writer/notes")
-      body = { id: 1, full_name: "writer/notes", default_branch: "main" };
-    else if (path.endsWith("/git/ref/heads/main"))
+    else if (path === `/repos/writer/${name}`)
+      body = { id: 1, full_name: `writer/${name}`, default_branch: branch };
+    else if (path.endsWith(`/git/ref/heads/${branch}`))
       body = { object: { sha: "head1" } };
     else if (path.endsWith("/git/commits/head1"))
       body = { tree: { sha: "tree1" } };
@@ -68,17 +68,15 @@ async function mockGitHub(page: Page) {
   });
   return writes;
 }
-async function addRepository(page: Page) {
+async function addRepository(page: Page, name = "notes") {
   await page.goto("/");
   await page.getByRole("button", { name: "Add your first repository" }).click();
-  await page.getByLabel("Repository address").fill("writer/notes");
+  await page.getByLabel("Repository address").fill(`writer/${name}`);
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "Add repository", exact: true })
     .click();
-  await expect(
-    page.getByRole("heading", { name: "notes", exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
 }
 
 test("downloads, edits rich text, reviews changes, and keeps exact source across reloads", async ({
@@ -238,6 +236,79 @@ test("works offline after the application shell is cached", async ({
   ).toBeDisabled();
 });
 
+test.describe("compact repository header", () => {
+  test.use({ hasTouch: true });
+
+  test("fits long names and controls on one row and reveals full values", async ({
+    page,
+  }) => {
+    const name = "long-repository-name-".repeat(4) + "notes";
+    const branch = "long-default-branch-".repeat(7) + "main";
+    await mockGitHub(page, name, branch);
+    await addRepository(page, name);
+    const header = page.locator("main > header");
+
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height: 840 });
+      await expect(header).toHaveCount(1);
+      expect((await header.boundingBox())!.height).toBeLessThan(90);
+      await expect(
+        header.getByText("Your Personal Knowledge Space", { exact: true }),
+      ).toHaveCount(0);
+      expect(
+        await header.getByRole("button").evaluateAll((buttons) => {
+          const boxes = buttons.map((button) => button.getBoundingClientRect());
+          return boxes.every(
+            (box, index) =>
+              box.top === boxes[0].top &&
+              box.right <= innerWidth &&
+              (index === 0 || boxes[index - 1].right <= box.left),
+          );
+        }),
+      ).toBe(true);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width);
+    }
+
+    const repoName = header.getByRole("button", { name, exact: true });
+    await page.keyboard.press("Tab");
+    await repoName.focus();
+    expect(
+      await repoName.evaluate((button) => button.matches(":focus-visible")),
+    ).toBe(true);
+    await page.keyboard.press("Enter");
+    await expect(header.locator(":popover-open")).toContainText(name);
+    await page.keyboard.press("Escape");
+    await expect(header.locator(":popover-open")).toHaveCount(0);
+
+    const branchName = header.getByRole("button", {
+      name: `Branch: ${branch}`,
+    });
+    await branchName.tap();
+    await expect(header.locator(":popover-open")).toContainText(branch);
+    await branchName.tap();
+    await expect(header.locator(":popover-open")).toHaveCount(0);
+
+    const notes = header.getByRole("button", { name: "Notes 2" });
+    const changes = header.getByRole("button", { name: "Changes 0" });
+    await expect(notes).toHaveAttribute("aria-pressed", "true");
+    await changes.tap();
+    await expect(changes).toHaveAttribute("aria-pressed", "true");
+    await notes.tap();
+    await expect(notes).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      header.getByRole("button", { name: "Sync changes" }),
+    ).toBeDisabled();
+
+    const download = page.waitForEvent("download");
+    await header.getByRole("button", { name: "Export local notes" }).tap();
+    expect((await download).suggestedFilename()).toBe(
+      `writer-${name}-notes.json`,
+    );
+  });
+});
+
 test("mobile navigation and removal confirmation work without horizontal overflow", async ({
   page,
 }, testInfo) => {
@@ -276,6 +347,9 @@ test("mobile navigation and removal confirmation work without horizontal overflo
   await expect(
     page.getByRole("button", { name: "Add your first repository" }),
   ).toBeVisible();
+  await expect(
+    page.getByText("Your Personal Knowledge Space", { exact: true }),
+  ).toHaveCount(0);
 });
 
 test("refuses a changed remote branch and keeps edits available for export", async ({
