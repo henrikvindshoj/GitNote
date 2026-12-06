@@ -51,14 +51,16 @@ def read_build(dist):
     headers = dict(line.strip().split(": ", 1) for line in lines)
     if pattern != "/*" or headers.keys() != HEADER_NAMES or len(lines) != len(headers):
         raise ValueError("Unexpected production header policy.")
-    apache_headers = [
-        line for line in files.pop(APACHE_CONFIG).decode().splitlines()
-        if line.startswith("Header ")
+    apache_config = files.pop(APACHE_CONFIG).decode().splitlines()
+    expected_config = [
+        "DirectoryIndex index.html",
+        '<Files "sw.js">',
+        "  ForceType text/javascript",
+        "</Files>",
+        *(f'Header always set {name} "{value}"' for name, value in headers.items()),
     ]
-    if apache_headers != [
-        f'Header always set {name} "{value}"' for name, value in headers.items()
-    ]:
-        raise ValueError("Apache and static-host header policies differ.")
+    if apache_config != expected_config:
+        raise ValueError("Apache configuration differs from the expected production policy.")
     return files, headers
 
 

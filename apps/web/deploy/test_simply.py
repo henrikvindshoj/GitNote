@@ -171,15 +171,20 @@ class DeploymentTests(unittest.TestCase):
             (dist / "_headers").write_text(
                 "/*\n" + "".join(f"  {key}: {value}\n" for key, value in policy.items())
             )
-            (dist / simply.APACHE_CONFIG).write_text("# invalid policy")
-            with self.assertRaisesRegex(ValueError, "policies differ"):
+            apache = dist / simply.APACHE_CONFIG
+            header_block = "".join(
+                f'Header always set {key} "{value}"\n' for key, value in policy.items()
+            )
+            apache.write_text(header_block)
+            with self.assertRaisesRegex(ValueError, "Apache configuration differs"):
                 simply.read_build(dist)
-            (dist / simply.APACHE_CONFIG).write_text(
-                "".join(f'Header always set {key} "{value}"\n' for key, value in policy.items())
+            apache.write_text(
+                'DirectoryIndex index.html\n<Files "sw.js">\n'
+                "  ForceType text/javascript\n</Files>\n" + header_block
             )
             files, headers = simply.read_build(dist)
             self.assertEqual(files.keys(), simply.ROOT_FILES | {"assets/index.hash.js"})
             self.assertEqual(headers, policy)
-            (dist / ".env").write_text("unexpected")
+            (dist / ".htaccess").write_text("unexpected")
             with self.assertRaisesRegex(ValueError, "Unexpected path"):
                 simply.read_build(dist)
