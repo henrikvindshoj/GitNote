@@ -6,6 +6,7 @@ import Network
 
 @MainActor
 private final class MarkdownEditorHarnessModel: ObservableObject {
+    @Published var colorScheme: ColorScheme = .light
     @Published var markdown = "Select this text"
     @Published var command: MarkdownEditorCommand?
 }
@@ -18,6 +19,7 @@ private struct MarkdownEditorHarness: View {
             markdown: $model.markdown,
             command: $model.command
         )
+        .environment(\.colorScheme, model.colorScheme)
     }
 }
 
@@ -139,6 +141,38 @@ final class WorkspaceDirectoryTests: XCTestCase {
 
 @MainActor
 final class MarkdownRichCodecTests: XCTestCase {
+    func testAppearanceChangePreservesEditorContentAndSelection() throws {
+        let model = MarkdownEditorHarnessModel()
+        let markdown = "Unsaved [link](https://example.com) and `code`"
+        model.markdown = markdown
+        let host = UIHostingController(rootView: MarkdownEditorHarness(model: model))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+
+        let textView = try XCTUnwrap(findTextView(in: host.view))
+        XCTAssertEqual(textView.traitCollection.userInterfaceStyle, .light)
+        textView.becomeFirstResponder()
+        let selection = NSRange(location: 0, length: 7)
+        textView.selectedRange = selection
+
+        model.colorScheme = .dark
+        waitForViewUpdate()
+
+        XCTAssertTrue(findTextView(in: host.view) === textView)
+        XCTAssertEqual(textView.traitCollection.userInterfaceStyle, .dark)
+        XCTAssertEqual(textView.selectedRange, selection)
+        XCTAssertEqual(model.markdown, markdown)
+
+        model.colorScheme = .light
+        waitForViewUpdate()
+
+        XCTAssertEqual(textView.traitCollection.userInterfaceStyle, .light)
+        XCTAssertEqual(textView.selectedRange, selection)
+        XCTAssertEqual(model.markdown, markdown)
+    }
+
     func testToolbarCommandFormatsSelectionThroughSwiftUIBridge() throws {
         let model = MarkdownEditorHarnessModel()
         let host = UIHostingController(rootView: MarkdownEditorHarness(model: model))

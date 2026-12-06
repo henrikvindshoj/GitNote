@@ -1,8 +1,12 @@
 package com.henrikvindshoj.gitnote
 
+import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.henrikvindshoj.gitnote.data.GitEngine
@@ -32,6 +36,31 @@ class GitNoteDeviceTest {
     fun launchesWorkingCopyHome() {
         composeRule.onNodeWithText("GitNote").assertIsDisplayed()
         composeRule.onNodeWithText("Working copies").assertIsDisplayed()
+    }
+
+    @Test
+    fun appearanceStartsInSystemAndPersistsAcrossActivityLaunches() {
+        val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val scenario = composeRule.activityRule.scenario
+        preferences.edit().remove("appearance").commit()
+        scenario.recreate()
+        try {
+            composeRule.onNodeWithContentDescription("Settings").performClick()
+            composeRule.onNodeWithText("System").assertIsSelected()
+            composeRule.onNodeWithText("Light").performClick().assertIsSelected()
+            composeRule.onNodeWithText("Dark").performClick().assertIsSelected()
+
+            scenario.recreate()
+            composeRule.onNodeWithContentDescription("Settings").performClick()
+            composeRule.onNodeWithText("Dark").assertIsSelected()
+            composeRule.onNodeWithText("System").performClick().assertIsSelected()
+
+            scenario.recreate()
+            composeRule.onNodeWithContentDescription("Settings").performClick()
+            composeRule.onNodeWithText("System").assertIsSelected()
+        } finally {
+            preferences.edit().remove("appearance").commit()
+        }
     }
 
     @Test

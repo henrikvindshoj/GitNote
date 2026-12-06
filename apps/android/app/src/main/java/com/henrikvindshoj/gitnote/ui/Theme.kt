@@ -1,11 +1,20 @@
 package com.henrikvindshoj.gitnote.ui
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+
+internal enum class AppAppearance {
+    System, Light, Dark;
+
+    fun isDark(systemDark: Boolean): Boolean = when (this) {
+        System -> systemDark
+        Light -> false
+        Dark -> true
+    }
+}
 
 private val LightColors = lightColorScheme(
     primary = Color(0xFF5B4FE9),
@@ -20,12 +29,13 @@ private val LightColors = lightColorScheme(
 private val DarkColors = darkColorScheme(
     primary = Color(0xFFC7BFFF),
     primaryContainer = Color(0xFF4335C8),
+    onPrimaryContainer = Color(0xFFE5E1FF),
 )
 
 @Composable
-fun GitNoteTheme(content: @Composable () -> Unit) {
+fun GitNoteTheme(dark: Boolean, content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
+        colorScheme = if (dark) DarkColors else LightColors,
         content = content,
     )
 }

@@ -68,6 +68,7 @@ struct MarkdownImageContext: Equatable {
 }
 
 struct RichMarkdownDocumentView: UIViewRepresentable {
+    @Environment(\.colorScheme) private var colorScheme
     @Binding var markdown: String
     @Binding var command: MarkdownEditorCommand?
     var imageContext: MarkdownImageContext? = nil
@@ -78,6 +79,7 @@ struct RichMarkdownDocumentView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UITextView {
         let textView = UITextView()
+        textView.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
         textView.delegate = context.coordinator
         textView.adjustsFontForContentSizeCategory = true
         textView.backgroundColor = .clear
@@ -96,6 +98,12 @@ struct RichMarkdownDocumentView: UIViewRepresentable {
     func updateUIView(_ textView: UITextView, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
+
+        // Resolve UIKit's dynamic text colors in the same appearance as SwiftUI.
+        let style: UIUserInterfaceStyle = colorScheme == .dark ? .dark : .light
+        if textView.overrideUserInterfaceStyle != style {
+            textView.overrideUserInterfaceStyle = style
+        }
 
         if markdown != coordinator.lastMarkdown {
             let selectedRange = textView.selectedRange

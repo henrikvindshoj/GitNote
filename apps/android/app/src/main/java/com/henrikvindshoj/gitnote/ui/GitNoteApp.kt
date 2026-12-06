@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,6 +52,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,6 +70,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -78,6 +82,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -90,6 +95,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -116,7 +122,11 @@ private sealed interface Screen {
 }
 
 @Composable
-fun GitNoteApp(viewModel: AppViewModel) {
+internal fun GitNoteApp(
+    viewModel: AppViewModel,
+    appearance: AppAppearance,
+    onAppearanceChange: (AppAppearance) -> Unit,
+) {
     val state by viewModel.state.collectAsState()
     // The selected workspace lives in the ViewModel. Keeping the matching route in
     // ordinary composition state prevents Android from restoring a repository/editor
@@ -142,6 +152,8 @@ fun GitNoteApp(viewModel: AppViewModel) {
                     screen = Screen.Repository
                 },
                 onRefresh = viewModel::refreshAll,
+                appearance = appearance,
+                onAppearanceChange = onAppearanceChange,
                 viewModel = viewModel,
             )
             Screen.Repository -> RepositoryScreen(
@@ -190,10 +202,13 @@ private fun HomeScreen(
     snackbar: SnackbarHostState,
     onOpen: (Workspace) -> Unit,
     onRefresh: () -> Unit,
+    appearance: AppAppearance,
+    onAppearanceChange: (AppAppearance) -> Unit,
     viewModel: AppViewModel,
 ) {
     var showAccount by remember { mutableStateOf(false) }
     var showAdd by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -213,6 +228,9 @@ private fun HomeScreen(
                         Icon(Icons.Default.Add, "Add repository")
                     }
                     IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, "Refresh") }
+                    IconButton(onClick = { showSettings = true }) {
+                        Icon(Icons.Default.Settings, "Settings")
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 modifier = Modifier.statusBarsPadding(),
@@ -252,12 +270,49 @@ private fun HomeScreen(
         }
     }
 
+    if (showSettings) {
+        SettingsDialog(appearance, onAppearanceChange, onDismiss = { showSettings = false })
+    }
     if (showAccount) {
         AccountDialog(state, viewModel, onDismiss = { showAccount = false })
     }
     if (showAdd) {
         AddRepositoryDialog(state, viewModel, onDismiss = { showAdd = false })
     }
+}
+
+@Composable
+private fun SettingsDialog(
+    appearance: AppAppearance,
+    onAppearanceChange: (AppAppearance) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Settings") },
+        text = {
+            Column(Modifier.selectableGroup()) {
+                Text("Appearance", style = MaterialTheme.typography.titleSmall)
+                AppAppearance.entries.forEach { option ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .selectable(
+                                selected = appearance == option,
+                                onClick = { onAppearanceChange(option) },
+                                role = Role.RadioButton,
+                            )
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        RadioButton(selected = appearance == option, onClick = null)
+                        Text(option.name)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+    )
 }
 
 @Composable
@@ -275,7 +330,7 @@ private fun WorkspaceCard(workspace: Workspace, onClick: () -> Unit) {
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.size(46.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
             ) {
-                Icon(Icons.Default.Description, null, tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Default.Description, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
@@ -648,18 +703,28 @@ private fun SyncDialog(isDirty: Boolean, viewModel: AppViewModel, onDismiss: () 
 @Composable
 private fun EditorScreen(path: String, viewModel: AppViewModel, onBack: () -> Unit) {
     val richState = rememberRichTextState()
+    val colors = MaterialTheme.colorScheme
+    SideEffect {
+        // Update the rendered spans in place and preserve the editor's undo history.
+        with(richState.config) {
+            if (linkColor != colors.primary) linkColor = colors.primary
+            if (codeSpanColor != colors.onSurfaceVariant) codeSpanColor = colors.onSurfaceVariant
+            if (codeSpanBackgroundColor != colors.surfaceVariant) codeSpanBackgroundColor = colors.surfaceVariant
+            if (codeSpanStrokeColor != colors.outline) codeSpanStrokeColor = colors.outline
+        }
+    }
     var original by remember { mutableStateOf<String?>(null) }
     var rawVisible by remember { mutableStateOf(false) }
     var headingMenu by remember { mutableStateOf(false) }
     var linkDialog by remember { mutableStateOf(false) }
     var discardDialog by remember { mutableStateOf(false) }
-    val currentMarkdown = remember(richState.annotatedString) { if (original == null) "" else richState.toMarkdown() }
+    val currentMarkdown = remember(original, richState.annotatedString) { if (original == null) "" else richState.toMarkdown() }
     val dirty = original != null && currentMarkdown != original
 
     LaunchedEffect(path) {
         val markdown = viewModel.read(path)
         richState.setMarkdown(markdown)
-        original = markdown
+        original = richState.toMarkdown()
     }
 
     fun attemptBack() {
