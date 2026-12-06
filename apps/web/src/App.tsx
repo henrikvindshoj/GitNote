@@ -43,6 +43,8 @@ import AppearanceSelect from "./AppearanceSelect";
 import NoteEditor, { downloadText } from "./NoteEditor";
 
 type Modal = "account" | "add" | "note" | "folder" | "sync" | "remove" | null;
+const sidebarVisibilityKey = "gitnote-sidebar-visibility";
+
 function HeaderName({
   kind,
   name,
@@ -130,7 +132,13 @@ export default function App() {
   const [directory, setDirectory] = useState("");
   const [query, setQuery] = useState("");
   const [pane, setPane] = useState<"notes" | "changes">("notes");
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(sidebarVisibilityKey) === "hidden";
+    } catch {
+      return false;
+    }
+  });
   const sidebarId = useId();
   const [modal, setModal] = useState<Modal>(null);
   const [token, setToken] = useState("");
@@ -335,7 +343,18 @@ export default function App() {
       aria-expanded={!sidebarCollapsed}
       aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
       title={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
-      onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+      onClick={() => {
+        const collapsed = !sidebarCollapsed;
+        setSidebarCollapsed(collapsed);
+        try {
+          localStorage.setItem(
+            sidebarVisibilityKey,
+            collapsed ? "hidden" : "shown",
+          );
+        } catch {
+          // Keep the selected visibility for this page.
+        }
+      }}
     >
       {sidebarCollapsed ? (
         <PanelLeftOpen size={20} aria-hidden="true" />
