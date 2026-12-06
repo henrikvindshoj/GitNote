@@ -4,7 +4,7 @@ from pathlib import Path
 import ssl
 import tempfile
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 import simply
 
@@ -14,15 +14,15 @@ class DeploymentTests(unittest.TestCase):
         self.files = {
             "index.html": b"GitNote",
             "sw.js": b"// worker",
-            ".htaccess": b"# Apache",
             "assets/editor.hash.js": b"// editor",
         }
         self.remote = "/sites/git-note"
 
+    @patch("simply.verify_release")
     @patch("simply.FTP_TLS")
     @patch("simply.fetch", return_value=(None, b"wrong origin"))
     @patch("simply.verify_redirect")
-    def test_requires_verified_explicit_tls_and_matching_mapping(self, redirect, fetch, factory):
+    def test_requires_verified_explicit_tls_and_matching_mapping(self, redirect, fetch, factory, verify):
         ftp = factory.return_value.__enter__.return_value
         with self.assertRaisesRegex(ValueError, "does not map"):
             simply.deploy(self.files, {}, self.remote, "account", "password")
@@ -41,16 +41,50 @@ class DeploymentTests(unittest.TestCase):
         ftp.delete.assert_called_once()
         ftp.rename.assert_not_called()
 
+    @patch("simply.verify_release")
     @patch("simply.FTP_TLS")
     @patch("simply.fetch")
     @patch("simply.verify_redirect")
-    def test_certificate_failure_stops_before_login_or_upload(self, redirect, fetch, factory):
+    def test_certificate_failure_stops_before_login_or_upload(self, redirect, fetch, factory, verify):
         ftp = factory.return_value.__enter__.return_value
         ftp.auth.side_effect = ssl.SSLCertVerificationError("hostname mismatch")
         with self.assertRaisesRegex(SystemExit, "Verified FTPS"):
             simply.deploy(self.files, {}, self.remote, "account", "password")
         ftp.login.assert_not_called()
         ftp.storbinary.assert_not_called()
+
+    @patch("simply.FTP_TLS")
+    @patch("simply.fetch", return_value=(HTTPMessage(), b"placeholder"))
+    @patch("simply.verify_redirect")
+    def test_rejects_misconfigured_host_before_connecting(self, redirect, fetch, factory):
+        policy = {"Content-Security-Policy": "expected"}
+        with self.assertRaisesRegex(ValueError, "Content-Security-Policy"):
+            simply.deploy(self.files, policy, self.remote, "account", "password")
+        factory.assert_not_called()
+
+    @patch("simply.uuid4")
+    @patch("simply.FTP_TLS")
+    @patch("simply.publish")
+    @patch("simply.verify_release")
+    @patch("simply.verify_redirect")
+    def test_checks_redirect_and_policy_before_and_after_upload(
+        self, redirect, verify, publish, factory, uuid
+    ):
+        checks = Mock()
+        checks.attach_mock(redirect, "redirect")
+        checks.attach_mock(verify, "verify")
+        checks.attach_mock(publish, "publish")
+        uuid.side_effect = [Mock(hex="before"), Mock(hex="after")]
+        ftp = factory.return_value.__enter__.return_value
+        policy = {"Content-Security-Policy": "expected"}
+        simply.deploy(self.files, policy, self.remote, "account", "password")
+        self.assertEqual(checks.mock_calls, [
+            call.redirect(),
+            call.verify(policy, "before"),
+            call.publish(ftp, self.files, self.remote, "before"),
+            call.redirect(),
+            call.verify(policy, "after", self.files),
+        ])
 
     def test_rejects_non_dedicated_paths(self):
         for remote in ("/", "/public_html", "/../git-note", "git-note", "/other"):
@@ -84,7 +118,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(ftp.delete.call_args_list, [
             call("gitnote-deploy-proof.txt"),
             call("assets/editor.hash.js.gitnote-proof.tmp"),
-            call(".htaccess.gitnote-proof.tmp"),
+            call("sw.js.gitnote-proof.tmp"),
         ])
 
     @patch("simply.request")
@@ -108,7 +142,7 @@ class DeploymentTests(unittest.TestCase):
             return headers, self.files["sw.js" if worker else "index.html"]
 
         fetch.side_effect = respond
-        simply.verify_release(self.files, policy, "proof")
+        simply.verify_release(policy, "proof", self.files)
         self.assertEqual(fetch.call_args_list, [
             call("/?gitnote-deploy=proof"),
             call("/index.html?gitnote-deploy=proof"),
@@ -119,12 +153,12 @@ class DeploymentTests(unittest.TestCase):
         headers.replace_header("Content-Type", "text/html")
         fetch.side_effect = [respond("/?"), respond("/index.html?"), (headers, body)]
         with self.assertRaisesRegex(ValueError, "JavaScript"):
-            simply.verify_release(self.files, policy, "proof")
+            simply.verify_release(policy, "proof", self.files)
 
         del headers["Content-Security-Policy"]
         fetch.side_effect = [respond("/?"), respond("/index.html?"), (headers, body)]
         with self.assertRaisesRegex(ValueError, "Content-Security-Policy"):
-            simply.verify_release(self.files, policy, "proof")
+            simply.verify_release(policy, "proof", self.files)
 
     def test_artifact_requires_apache_policy_and_rejects_unexpected_files(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -137,9 +171,10 @@ class DeploymentTests(unittest.TestCase):
             (dist / "_headers").write_text(
                 "/*\n" + "".join(f"  {key}: {value}\n" for key, value in policy.items())
             )
+            (dist / simply.APACHE_CONFIG).write_text("# invalid policy")
             with self.assertRaisesRegex(ValueError, "policies differ"):
                 simply.read_build(dist)
-            (dist / ".htaccess").write_text(
+            (dist / simply.APACHE_CONFIG).write_text(
                 "".join(f'Header always set {key} "{value}"\n' for key, value in policy.items())
             )
             files, headers = simply.read_build(dist)

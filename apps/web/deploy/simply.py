@@ -22,12 +22,13 @@ HEADER_NAMES = {
     "Permissions-Policy",
     "Strict-Transport-Security",
 }
-ROOT_FILES = {"index.html", "sw.js", "icon.svg", "manifest.webmanifest", ".htaccess"}
+ROOT_FILES = {"index.html", "sw.js", "icon.svg", "manifest.webmanifest"}
+APACHE_CONFIG = "apache-headers.conf"
 SAFE_NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 
 
 def read_build(dist):
-    required = ROOT_FILES | {"_headers"}
+    required = ROOT_FILES | {"_headers", APACHE_CONFIG}
     if dist.is_symlink() or not all((dist / name).is_file() for name in required):
         raise ValueError("Production artifact is missing required files.")
 
@@ -51,7 +52,7 @@ def read_build(dist):
     if pattern != "/*" or headers.keys() != HEADER_NAMES or len(lines) != len(headers):
         raise ValueError("Unexpected production header policy.")
     apache_headers = [
-        line for line in files[".htaccess"].decode().splitlines()
+        line for line in files.pop(APACHE_CONFIG).decode().splitlines()
         if line.startswith("Header ")
     ]
     if apache_headers != [
@@ -85,10 +86,10 @@ def fetch(path):
     return headers, body
 
 
-def verify_release(files, policy, nonce):
+def verify_release(policy, nonce, files=None):
     for path, name in (("/", "index.html"), ("/index.html", "index.html"), ("/sw.js", "sw.js")):
         headers, body = fetch(f"{path}?gitnote-deploy={nonce}")
-        if body != files[name]:
+        if files is not None and body != files[name]:
             raise ValueError(f"HTTPS body differs from the checked build at {path}.")
         for key, value in policy.items():
             if headers.get_all(key) != [value]:
@@ -147,8 +148,8 @@ def deploy(files, policy, remote, username, password):
         raise ValueError("Configure the production FTP credentials and absolute /git-note path.")
 
     verify_redirect()
-    fetch("/")
     nonce = uuid4().hex
+    verify_release(policy, nonce)
     try:
         with FTP_TLS(context=ssl.create_default_context(), timeout=30) as ftp:
             ftp.connect("ftp.simply.com", 21)
@@ -161,7 +162,8 @@ def deploy(files, policy, remote, username, password):
     except all_errors:
         # Provider errors can contain account details.
         raise SystemExit("Verified FTPS connection or transfer failed.") from None
-    verify_release(files, policy, nonce)
+    verify_redirect()
+    verify_release(policy, uuid4().hex, files)
 
 
 def main():

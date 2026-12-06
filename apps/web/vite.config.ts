@@ -35,7 +35,7 @@ export default defineConfig({
         });
         this.emitFile({
           type: "asset",
-          fileName: ".htaccess",
+          fileName: "apache-headers.conf",
           source:
             "DirectoryIndex index.html\n" +
             '<Files "sw.js">\n' +
