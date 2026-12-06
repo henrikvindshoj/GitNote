@@ -266,6 +266,19 @@ main {
   gap: 15px;
   border-bottom: 1px solid #e9e7ec;
 }
+.main-header-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.sidebar-toggle {
+  color: #6256ce;
+}
+@media (width > 760px) {
+  .sidebar-collapsed .sidebar {
+    display: none;
+  }
+}
 .primary {
   background: #6256ce;
   color: white;
@@ -1004,6 +1017,9 @@ main > .alert {
   }
 }
 @media (max-width: 760px) {
+  .sidebar-toggle {
+    display: none;
+  }
   .app-shell {
     flex-direction: column;
   }
