@@ -46,12 +46,13 @@ function HeaderName({
   kind: "Repository" | "Branch";
   name: string;
 }) {
-  const id = useId();
+  const [open, setOpen] = useState(false);
   const trigger = (
     <button
       className="header-name"
       aria-label={kind === "Branch" ? `Branch: ${name}` : undefined}
-      popoverTarget={id}
+      aria-haspopup="dialog"
+      onClick={() => setOpen(true)}
     >
       {kind === "Branch" && <GitBranch size={14} />}
       <span>{name}</span>
@@ -64,10 +65,11 @@ function HeaderName({
       ) : (
         trigger
       )}
-      <div id={id} popover="auto" className="header-name-popover">
-        <strong>{kind}</strong>
-        <div>{name}</div>
-      </div>
+      {open && (
+        <Dialog title={kind} close={() => setOpen(false)} busy={false}>
+          <p className="header-name-value">{name}</p>
+        </Dialog>
+      )}
     </>
   );
 }
@@ -88,13 +90,17 @@ function Dialog({
   useEffect(() => {
     ref.current?.showModal();
   }, []);
+  function dismiss() {
+    ref.current?.close();
+    close();
+  }
   return (
     <dialog
       ref={ref}
       aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
-        if (!busy) close();
+        if (!busy) dismiss();
       }}
     >
       <div className="dialog-heading">
@@ -103,7 +109,7 @@ function Dialog({
           aria-label="Close dialog"
           className="icon-button"
           disabled={busy}
-          onClick={close}
+          onClick={dismiss}
         >
           <X size={20} />
         </button>
