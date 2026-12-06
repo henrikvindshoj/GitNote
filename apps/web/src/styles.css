@@ -835,6 +835,7 @@ dialog {
 .changes-pane summary:focus-visible,
 .workspace:focus-visible,
 .file-row:focus-visible,
+.remote-list button:focus-visible,
 .tabs button:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
@@ -1111,6 +1112,10 @@ button:disabled,
 .workspace.active:disabled svg,
 .file-row.active:disabled > span:not(.dirty-dot) {
   color: var(--muted);
+}
+.segmented button[aria-pressed="true"]:disabled {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .spin {
   animation: spin 1.5s linear infinite;
