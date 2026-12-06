@@ -26,6 +26,11 @@ ROOT_FILES = {"index.html", "sw.js", "icon.svg", "manifest.webmanifest"}
 APACHE_CONFIG = "apache-headers.conf"
 SAFE_NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
 ENTRY_POINTS = {"/": "index.html", "/index.html": "index.html", "/sw.js": "sw.js"}
+MIME_TYPES = {
+    ".html": ("text/html",),
+    ".js": ("text/javascript", "application/javascript"),
+    ".css": ("text/css",),
+}
 
 
 def read_build(dist):
@@ -90,6 +95,11 @@ def fetch(path):
     return headers, body
 
 
+def verify_content_type(headers, url, allowed):
+    if len(headers.get_all("Content-Type", [])) != 1 or headers.get_content_type() not in allowed:
+        raise ValueError(f"Expected Content-Type {' or '.join(allowed)} at {url}.")
+
+
 def verify_release(policy, nonce, files=None):
     for path, name in ENTRY_POINTS.items():
         for url in (path, f"{path}?gitnote-deploy={nonce}"):
@@ -97,18 +107,22 @@ def verify_release(policy, nonce, files=None):
             for key, value in policy.items():
                 if headers.get_all(key) != [value]:
                     raise ValueError(f"Unexpected {key} on {url}.")
-            if name == "sw.js" and headers.get_content_type() not in (
-                "text/javascript", "application/javascript"
-            ):
-                raise ValueError(f"The service worker must be served as JavaScript at {url}.")
+            verify_content_type(headers, url, MIME_TYPES[Path(name).suffix])
             if files is not None and body != files[name]:
                 raise ValueError(f"HTTPS body differs from the checked build at {url}.")
 
     if files is not None:
         for name in sorted(files.keys() - {"index.html", "sw.js"}):
-            _, body = fetch(f"/{name}?gitnote-deploy={nonce}")
-            if body != files[name]:
-                raise ValueError(f"HTTPS body differs from the checked build at /{name}.")
+            allowed = MIME_TYPES.get(Path(name).suffix)
+            urls = [f"/{name}?gitnote-deploy={nonce}"]
+            if allowed:
+                urls.insert(0, f"/{name}")
+            for url in urls:
+                headers, body = fetch(url)
+                if allowed:
+                    verify_content_type(headers, url, allowed)
+                if body != files[name]:
+                    raise ValueError(f"HTTPS body differs from the checked build at {url}.")
 
 
 def verify_assets_directory(ftp):

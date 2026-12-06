@@ -160,7 +160,11 @@ class DeploymentTests(unittest.TestCase):
         for key, value in policy.items():
             headers[key] = value
         path = url.split("?", 1)[0]
-        headers["Content-Type"] = "text/javascript" if path == "/sw.js" else "text/html"
+        content_type = {
+            ".js": "application/javascript",
+            ".css": "text/css",
+        }.get(Path(path).suffix, "text/html")
+        headers["Content-Type"] = f"{content_type}; charset=utf-8"
         return headers, self.files[path.lstrip("/") or "index.html"]
 
     @patch("simply.fetch")
@@ -172,13 +176,14 @@ class DeploymentTests(unittest.TestCase):
             call("/"), call("/?gitnote-deploy=proof"),
             call("/index.html"), call("/index.html?gitnote-deploy=proof"),
             call("/sw.js"), call("/sw.js?gitnote-deploy=proof"),
-            call("/assets/editor.hash.js?gitnote-deploy=proof"),
+            call("/assets/editor.hash.js"), call("/assets/editor.hash.js?gitnote-deploy=proof"),
         ])
 
         def stale_asset(url):
+            headers, body = self.release_response(url, policy)
             if url.startswith("/assets/"):
-                return HTTPMessage(), b"stale asset"
-            return self.release_response(url, policy)
+                body = b"stale asset"
+            return headers, body
 
         fetch.side_effect = stale_asset
         with self.assertRaisesRegex(ValueError, "checked build at /assets/editor"):
@@ -189,7 +194,7 @@ class DeploymentTests(unittest.TestCase):
         policy = dict.fromkeys(simply.HEADER_NAMES, "expected")
 
         for key, error in (
-            ("Content-Type", "JavaScript"),
+            ("Content-Type", "Content-Type.*javascript"),
             ("Content-Security-Policy", "Content-Security-Policy"),
         ):
             def respond(url):
@@ -203,6 +208,32 @@ class DeploymentTests(unittest.TestCase):
                 for files in (None, self.files):
                     with self.assertRaisesRegex(ValueError, error):
                         simply.verify_release(policy, "proof", files)
+
+    @patch("simply.fetch")
+    def test_rejects_wrong_mime_type_even_when_bytes_match(self, fetch):
+        self.files["assets/editor.hash.css"] = b"body {}"
+        policy = dict.fromkeys(simply.HEADER_NAMES, "expected")
+        fetch.side_effect = lambda url: self.release_response(url, policy)
+        simply.verify_release(policy, "proof", self.files)
+
+        for path, content_type, builds in (
+            ("/", "text/plain", (None, self.files)),
+            ("/index.html", "application/octet-stream", (None, self.files)),
+            ("/assets/editor.hash.js", "application/octet-stream", (self.files,)),
+            ("/assets/editor.hash.css", "text/plain", (self.files,)),
+        ):
+            for url in (path, f"{path}?gitnote-deploy=proof"):
+                def respond(request_url):
+                    headers, body = self.release_response(request_url, policy)
+                    if request_url == url:
+                        headers.replace_header("Content-Type", content_type)
+                    return headers, body
+
+                fetch.side_effect = respond
+                for files in builds:
+                    with self.subTest(url=url, published=files is not None):
+                        with self.assertRaisesRegex(ValueError, "Expected Content-Type"):
+                            simply.verify_release(policy, "proof", files)
 
     def test_artifact_requires_apache_policy_and_rejects_unexpected_files(self):
         with tempfile.TemporaryDirectory() as folder:
