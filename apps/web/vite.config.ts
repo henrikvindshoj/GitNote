@@ -20,16 +20,29 @@ export default defineConfig({
       name: "production-security-headers",
       apply: "build",
       generateBundle() {
+        const productionHeaders = Object.entries({
+          ...securityHeaders,
+          "Strict-Transport-Security": "max-age=31536000",
+        });
         this.emitFile({
           type: "asset",
           fileName: "_headers",
           source:
             "/*\n" +
-            Object.entries({
-              ...securityHeaders,
-              "Strict-Transport-Security": "max-age=31536000",
-            })
+            productionHeaders
               .map(([name, value]) => `  ${name}: ${value}\n`)
+              .join(""),
+        });
+        this.emitFile({
+          type: "asset",
+          fileName: "apache-headers.conf",
+          source:
+            "DirectoryIndex index.html\n" +
+            '<Files "sw.js">\n' +
+            "  ForceType text/javascript\n" +
+            "</Files>\n" +
+            productionHeaders
+              .map(([name, value]) => `Header always set ${name} "${value}"\n`)
               .join(""),
         });
       },
