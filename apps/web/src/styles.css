@@ -136,8 +136,15 @@ button {
   border-radius: 7px;
   padding: 8px 12px;
 }
-button:enabled:hover {
+button:enabled:hover:not(:where(.active, [aria-pressed="true"])),
+.changes-pane summary:hover {
   background: var(--hover);
+}
+button:enabled:hover:not(:focus-visible),
+select:enabled:hover:not(:focus),
+.changes-pane summary:hover:not(:focus-visible) {
+  outline: 2px dashed currentColor;
+  outline-offset: -4px;
 }
 button:focus-visible,
 a:focus-visible {
@@ -900,12 +907,6 @@ dialog {
   color: var(--muted);
   opacity: 1;
 }
-.workspace.active:enabled:hover,
-.file-row.active:enabled:hover,
-.segmented button[aria-pressed="true"]:enabled:hover,
-.changes-pane summary:hover {
-  background: var(--hover);
-}
 .source-notice {
   margin: 0;
   padding: 10px 24px;
@@ -969,6 +970,9 @@ dialog {
 .changes-pane summary strong {
   flex: 1;
   overflow-wrap: anywhere;
+}
+.changes-pane details[open] > summary .change-chevron {
+  transform: rotate(90deg);
 }
 .change-kind {
   background: var(--warning-surface);

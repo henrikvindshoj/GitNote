@@ -25,6 +25,7 @@ import {
   NotebookPen,
   PanelLeftClose,
   PanelLeftOpen,
+  ChevronRight,
 } from "lucide-react";
 import {
   addPath,
@@ -753,6 +754,11 @@ export default function App() {
                       <span className="muted">
                         {n.base === null ? "Added" : "Modified"}
                       </span>
+                      <ChevronRight
+                        className="change-chevron"
+                        size={16}
+                        aria-hidden="true"
+                      />
                     </summary>
                     <div className="diff">
                       <div>

@@ -905,6 +905,13 @@ async function expectKeyboardFocus(locator: Locator) {
   await expectContrast(locator, "outline-color", 3);
 }
 
+async function expectHover(locator: Locator) {
+  await expect(locator).toBeEnabled();
+  await locator.hover();
+  await expect(locator).toHaveCSS("outline-style", "dashed");
+  await expectContrast(locator, "outline-color", 3);
+}
+
 for (const mobile of [false, true]) {
   test(`appearance contrast and keyboard focus in populated ${mobile ? "mobile" : "desktop"} views`, async ({
     page,
@@ -940,6 +947,12 @@ for (const mobile of [false, true]) {
       await expect(appearance).toHaveCSS("color-scheme", scheme);
       await expectContrast(appearance);
       await expectContrast(appearance, "border-top-color", 3);
+      await expectHover(appearance);
+      const selectedBackground = await workspace.evaluate(
+        (element) => getComputedStyle(element).backgroundColor,
+      );
+      await expectHover(workspace);
+      await expect(workspace).toHaveCSS("background-color", selectedBackground);
       await expectKeyboardFocus(workspace);
       await expectContrast(workspace.locator("strong"));
       await search.focus();
@@ -953,7 +966,9 @@ for (const mobile of [false, true]) {
       await note.click();
       await expectKeyboardFocus(write);
       await expectKeyboardFocus(source);
-      await expectKeyboardFocus(page.getByRole("button", { name: "Bold" }));
+      const bold = page.getByRole("button", { name: "Bold" });
+      await expectHover(bold);
+      await expectKeyboardFocus(bold);
       await expectContrast(editor);
       await source.click();
       const markdown = page.getByLabel("Markdown source");
@@ -985,8 +1000,15 @@ for (const mobile of [false, true]) {
 
       await changes.click();
       const row = page.locator("summary").filter({ hasText: "README.md" });
+      const chevron = row.locator(".change-chevron");
+      await expect(chevron).toBeVisible();
+      await expect(chevron).toHaveCSS("transform", "none");
+      await expectContrast(chevron, "stroke", 3);
+      await expectHover(row);
+      await expectContrast(chevron, "stroke", 3);
       await expectKeyboardFocus(row);
       await row.press("Space");
+      await expect(chevron).toHaveCSS("transform", "matrix(0, 1, -1, 0, 0, 0)");
       await expectContrast(row.getByText("Modified", { exact: true }));
       await expectContrast(row.locator(".change-kind"));
       const added = page
@@ -999,6 +1021,9 @@ for (const mobile of [false, true]) {
       for (const panel of await diff.locator("h3, pre").all()) {
         await expectContrast(panel);
       }
+      await row.press("Space");
+      await expect(diff).toBeHidden();
+      await expect(chevron).toHaveCSS("transform", "none");
       expect(
         await page.locator("html").evaluate((el) => el.scrollWidth),
       ).toBeLessThanOrEqual(
@@ -1025,6 +1050,7 @@ for (const mode of ["Rich text", "Source"] as const) {
       await expect(sync).toHaveCSS("color-scheme", scheme);
       await sync.hover();
       await expect(sync.and(page.locator(":hover"))).toBeVisible();
+      await expect(sync).not.toHaveCSS("outline-style", "dashed");
       await expectContrast(sync);
     }
     const workspace = page.locator(".workspace.active");
