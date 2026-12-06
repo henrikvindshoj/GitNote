@@ -36,6 +36,7 @@ import {
 } from "./model";
 import { GitHubClient } from "./github";
 import { loadWorkspaces, removeWorkspace, saveWorkspace } from "./storage";
+import AppearanceSelect from "./AppearanceSelect";
 import NoteEditor, { downloadText } from "./NoteEditor";
 
 type Modal = "account" | "add" | "note" | "folder" | "sync" | "remove" | null;
@@ -340,7 +341,11 @@ export default function App() {
             {online ? <Check size={15} /> : <CloudOff size={15} />}{" "}
             {online ? "Local first. Yours, always." : "Offline · keep writing"}
           </div>
+          <AppearanceSelect />
           <button
+            aria-label={
+              user ? `GitHub account: ${user.login}` : "GitHub account"
+            }
             className="account-button"
             disabled={disabled}
             onClick={() => openModal("account")}

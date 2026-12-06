@@ -149,6 +149,7 @@ test("creates nested notes and folders, searches, and preserves advanced Markdow
     .first()
     .click();
   await page.getByRole("button", { name: /advanced.md/ }).click();
+  await page.getByLabel("Appearance").selectOption("dark");
   await expect(page.getByLabel("Markdown source")).toHaveValue(
     "---\ntitle: Metadata\n---\n\n# Advanced note\n",
   );
@@ -221,14 +222,20 @@ test("works offline after the application shell is cached", async ({
   });
   await page.reload();
   await expect(page.getByRole("button", { name: /README.md/ })).toBeVisible();
+  await page.emulateMedia({ colorScheme: "dark" });
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByText("Offline · keep writing")).toBeVisible();
+  const root = page.locator("html");
+  await expect(root).toHaveCSS("background-color", "rgb(25, 22, 31)");
+  await page.getByLabel("Appearance").selectOption("light");
   await page.getByRole("button", { name: /README.md/ }).click();
   await page.getByRole("button", { name: "Source", exact: true }).click();
   await page.getByLabel("Markdown source").fill("# Written offline");
   await expect(page.getByText("Saved on this device")).toBeVisible();
   await page.reload();
+  await expect(root).toHaveCSS("background-color", "rgb(250, 250, 249)");
+  await expect(page.getByLabel("Appearance")).toHaveValue("light");
   await page.getByRole("button", { name: /README.md/ }).click();
   await expect(
     page.getByRole("textbox", { name: "Note content" }),
@@ -350,4 +357,119 @@ test("prevents a second tab from overwriting the working copy", async ({
   await expect(
     second.getByRole("heading", { name: "notes", exact: true }),
   ).toBeVisible();
+});
+
+for (const mobile of [false, true]) {
+  test(`appearance follows System and persists overrides on ${mobile ? "mobile" : "desktop"}`, async ({
+    page,
+  }) => {
+    if (mobile) await page.setViewportSize({ width: 320, height: 720 });
+    const root = page.locator("html");
+    const appearance = page.getByLabel("Appearance");
+
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto("/");
+      await expect(appearance).toBeVisible();
+      await expect(appearance).toHaveValue("system");
+      await expect(root).toHaveCSS(
+        "background-color",
+        scheme === "light" ? "rgb(250, 250, 249)" : "rgb(25, 22, 31)",
+      );
+      expect(await root.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
+        await root.evaluate((el) => el.clientWidth),
+      );
+    }
+
+    await appearance.selectOption("light");
+    await expect(root).toHaveCSS("color-scheme", "light");
+    await page.reload();
+    await expect(appearance).toHaveValue("light");
+    await expect(root).toHaveCSS("background-color", "rgb(250, 250, 249)");
+    await appearance.selectOption("dark");
+    await page.emulateMedia({ colorScheme: "light" });
+    await expect(root).toHaveCSS("background-color", "rgb(25, 22, 31)");
+    await appearance.selectOption("system");
+    await expect(root).toHaveCSS("background-color", "rgb(250, 250, 249)");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(root).toHaveCSS("background-color", "rgb(25, 22, 31)");
+  });
+}
+
+test("live System changes preserve dialog input and editor selections", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await mockGitHub(page);
+  await addRepository(page);
+  const root = page.locator("html");
+  await page.getByRole("button", { name: /GitHub account/ }).click();
+  const token = page.getByLabel("Personal access token");
+  await token.fill("test-token-not-real");
+  await page.emulateMedia({ colorScheme: "dark" });
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveCSS("background-color", "rgb(39, 34, 48)");
+  expect(
+    await dialog.evaluate(
+      (el) => getComputedStyle(el, "::backdrop").backgroundColor,
+    ),
+  ).toBe("rgba(8, 6, 13, 0.76)");
+  await expect(token).toBeFocused();
+  await expect(token).toHaveValue("test-token-not-real");
+  await page
+    .getByRole("button", { name: "Connect account", exact: true })
+    .click();
+  await expect(page.getByText("Connected as writer.")).toBeVisible();
+
+  await page.getByRole("button", { name: /README.md/ }).click();
+  const rich = page.getByRole("textbox", { name: "Note content" });
+  await rich.press("ControlOrMeta+End");
+  await page.keyboard.type(" Theme edit");
+  await rich.press("Shift+ArrowLeft");
+  const selection = () =>
+    page.evaluate(() => window.getSelection()?.toString());
+  expect(await selection()).toBe("t");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(root).toHaveCSS("background-color", "rgb(250, 250, 249)");
+  await expect(rich).toBeFocused();
+  expect(await selection()).toBe("t");
+
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  const source = page.getByLabel("Markdown source");
+  await expect(source).toHaveValue(/Theme edit/);
+  const edited = await source.inputValue();
+  await source.focus();
+  await source.evaluate((el: HTMLTextAreaElement) =>
+    el.setSelectionRange(2, 8),
+  );
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(source).toHaveCSS("background-color", "rgb(39, 34, 48)");
+  await expect(source).toBeFocused();
+  expect(
+    await source.evaluate((el: HTMLTextAreaElement) => [
+      el.selectionStart,
+      el.selectionEnd,
+    ]),
+  ).toEqual([2, 8]);
+
+  await page.getByLabel("Appearance").selectOption("light");
+  await expect(source).toHaveValue(edited);
+  expect(
+    await source.evaluate((el: HTMLTextAreaElement) => [
+      el.selectionStart,
+      el.selectionEnd,
+    ]),
+  ).toEqual([2, 8]);
+  await expect(
+    page.getByRole("button", { name: "GitHub account: writer" }),
+  ).toBeVisible();
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "GitHub account", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /^Changes/ }).click();
+  await expect(page.getByText("1 changed file waiting")).toBeVisible();
+  await page.locator("summary").press("Space");
+  await expect(page.locator(".diff")).toContainText("Theme edit");
 });
