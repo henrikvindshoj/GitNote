@@ -697,12 +697,12 @@ for (const mobile of [false, true]) {
   });
 }
 
-test("live System changes preserve dialog input and editor selections", async ({
+test("live System changes preserve dialog input, editor selections, and a private repository session", async ({
   page,
 }) => {
   await page.emulateMedia({ colorScheme: "light" });
-  await mockGitHub(page);
-  await addRepository(page);
+  const writes = await mockGitHub(page, true);
+  await page.goto("/");
   const root = page.locator("html");
   await page.getByRole("button", { name: /GitHub account/ }).click();
   const token = page.getByLabel("Personal access token");
@@ -721,6 +721,7 @@ test("live System changes preserve dialog input and editor selections", async ({
     .getByRole("button", { name: "Connect account", exact: true })
     .click();
   await expect(page.getByText("Connected as writer.")).toBeVisible();
+  await downloadRepository(page);
 
   await page.getByRole("button", { name: /README.md/ }).click();
   const rich = page.getByRole("textbox", { name: "Note content" });
@@ -757,13 +758,46 @@ test("live System changes preserve dialog input and editor selections", async ({
   ).toBeVisible();
   await expect(page.getByText("Saved on this device")).toBeVisible();
   await page.reload();
-  await expect(
-    page.getByRole("button", { name: "GitHub account", exact: true }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: /^Changes/ }).click();
-  await expect(page.getByText("1 changed file waiting")).toBeVisible();
-  await page.locator("summary").press("Space");
-  await expect(page.locator(".diff")).toContainText("Theme edit");
+  const account = page.getByRole("button", {
+    name: "GitHub account",
+    exact: true,
+  });
+  const sync = page.getByRole("button", { name: "Sync changes", exact: true });
+  const commit = page.getByRole("button", { name: "Commit and sync" });
+  const verifySignedOut = async () => {
+    await expect(account).toBeVisible();
+    await page.getByRole("button", { name: /^Notes \d+$/ }).click();
+    await page.getByRole("button", { name: /README.md/ }).click();
+    await expect(rich).toContainText("Theme edit");
+    await page.getByRole("button", { name: /^Changes/ }).click();
+    await expect(page.getByText("1 changed file waiting")).toBeVisible();
+    await page.locator("summary").press("Space");
+    await expect(page.locator(".diff")).toContainText("Theme edit");
+    await sync.click();
+    await expect(
+      page.getByText("Connect your GitHub account before syncing."),
+    ).toBeVisible();
+    await expect(commit).toBeDisabled();
+    await page.getByRole("button", { name: "Open account" }).click();
+    await expect(token).toHaveValue("");
+  };
+
+  await verifySignedOut();
+  await token.fill("test-token-not-real");
+  await page
+    .getByRole("button", { name: "Connect account", exact: true })
+    .click();
+  const connectedAccount = page.getByRole("button", {
+    name: "GitHub account: writer",
+  });
+  await expect(connectedAccount).toBeVisible();
+  await sync.click();
+  await expect(commit).toBeEnabled();
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await connectedAccount.click();
+  await page.getByRole("button", { name: "Disconnect GitHub" }).click();
+  await verifySignedOut();
+  expect(writes).toEqual([]);
 });
 
 test("manual appearance changes keep native select focus and preserve editor selections", async ({
@@ -978,86 +1012,55 @@ for (const mobile of [false, true]) {
   });
 }
 
-test("selected rows visibly disable during a request in both palettes", async ({
-  page,
-}) => {
-  await mockGitHub(page);
-  await addRepository(page);
-  const sync = page.getByRole("button", { name: /Sync changes/ });
-  await expect(sync).toBeDisabled();
-  for (const scheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme: scheme });
-    await expect(sync).toHaveCSS("color-scheme", scheme);
-    await sync.hover();
-    await expect(sync.and(page.locator(":hover"))).toBeVisible();
-    await expectContrast(sync);
-  }
-  const workspace = page.locator(".workspace.active");
-  const note = page.getByRole("button", { name: /README.md/ });
-  await note.click();
-  await page.getByRole("button", { name: "Source", exact: true }).click();
-  const modes = page.locator(".segmented button");
-  const selectedMode = modes.and(page.locator('[aria-pressed="true"]'));
-  const inactiveMode = modes.and(page.locator('[aria-pressed="false"]'));
-  await page.getByLabel("Markdown source").fill("# Pending change");
-  const dot = note.locator(".dirty-dot");
-  await expect(dot).toBeVisible();
+for (const mode of ["Rich text", "Source"] as const) {
+  test(`selected rows and the ${mode} editor visibly disable during a request in both palettes`, async ({
+    page,
+  }) => {
+    await mockGitHub(page);
+    await addRepository(page);
+    const sync = page.getByRole("button", { name: /Sync changes/ });
+    await expect(sync).toBeDisabled();
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await expect(sync).toHaveCSS("color-scheme", scheme);
+      await sync.hover();
+      await expect(sync.and(page.locator(":hover"))).toBeVisible();
+      await expectContrast(sync);
+    }
+    const workspace = page.locator(".workspace.active");
+    const note = page.getByRole("button", { name: /README.md/ });
+    await note.click();
+    const rich = page.getByRole("textbox", { name: "Note content" });
+    const source = page.getByLabel("Markdown source");
+    const editor = mode === "Source" ? source : rich;
+    await rich.fill("Pending change");
+    if (mode === "Source")
+      await page.getByRole("button", { name: "Source", exact: true }).click();
+    const modes = page.locator(".segmented button");
+    const selectedMode = modes.and(page.locator('[aria-pressed="true"]'));
+    const inactiveMode = modes.and(page.locator('[aria-pressed="false"]'));
+    const dot = note.locator(".dirty-dot");
+    await expect(dot).toBeVisible();
 
-  let finishRequest!: () => void;
-  const pendingRequest = new Promise<void>((resolve) => {
-    finishRequest = resolve;
-  });
-  await page.route("https://api.github.com/user", async (route) => {
-    await pendingRequest;
-    await route.fallback();
-  });
-  const background = (row: Locator) =>
-    row.evaluate((element) => getComputedStyle(element).backgroundColor);
-  const enabled = [];
-  for (const scheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme: scheme });
-    enabled.push({
-      scheme,
-      workspace: await background(workspace),
-      note: await background(note),
+    let finishRequest!: () => void;
+    const pendingRequest = new Promise<void>((resolve) => {
+      finishRequest = resolve;
     });
-    await expectContrast(
-      dot,
-      "background-color",
-      3,
-      undefined,
-      "parentElement",
-    );
-  }
-
-  await page
-    .getByRole("button", { name: "GitHub account", exact: true })
-    .click();
-  await page.getByLabel("Personal access token").fill("test-token-not-real");
-  await page
-    .getByRole("button", { name: "Connect account", exact: true })
-    .click();
-  try {
-    await expect(workspace).toBeDisabled();
-    await expect(note).toBeDisabled();
-    await expect(selectedMode).toBeDisabled();
-    await expect(inactiveMode).toBeDisabled();
-    for (const colors of enabled) {
-      await page.emulateMedia({ colorScheme: colors.scheme });
-      await expect(workspace).not.toHaveCSS(
-        "background-color",
-        colors.workspace,
-      );
-      await expect(note).not.toHaveCSS("background-color", colors.note);
-      await expect(selectedMode).toHaveCSS("outline-style", "solid");
-      await expect(selectedMode).toHaveCSS("outline-offset", "-2px");
-      await expectContrast(selectedMode, "outline-color", 3);
-      await expect(inactiveMode).toHaveCSS("outline-style", "none");
-      for (const row of [workspace, note]) {
-        await expect(row).toHaveCSS("outline-style", "dashed");
-        await expectContrast(row, "outline-color", 3);
-      }
-      await expectContrast(note.locator("span").first());
+    await page.route("https://api.github.com/user", async (route) => {
+      await pendingRequest;
+      await route.fallback();
+    });
+    const background = (row: Locator) =>
+      row.evaluate((element) => getComputedStyle(element).backgroundColor);
+    const enabled = [];
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      enabled.push({
+        scheme,
+        workspace: await background(workspace),
+        note: await background(note),
+        editor: await background(editor),
+      });
       await expectContrast(
         dot,
         "background-color",
@@ -1066,8 +1069,53 @@ test("selected rows visibly disable during a request in both palettes", async ({
         "parentElement",
       );
     }
-  } finally {
-    finishRequest();
-  }
-  await expect(note).toBeEnabled();
-});
+
+    await page
+      .getByRole("button", { name: "GitHub account", exact: true })
+      .click();
+    await page.getByLabel("Personal access token").fill("test-token-not-real");
+    await page
+      .getByRole("button", { name: "Connect account", exact: true })
+      .click();
+    try {
+      await expect(workspace).toBeDisabled();
+      await expect(note).toBeDisabled();
+      await expect(selectedMode).toBeDisabled();
+      await expect(inactiveMode).toBeDisabled();
+      if (mode === "Source") await expect(source).toBeDisabled();
+      else await expect(rich).toHaveAttribute("contenteditable", "false");
+      for (const colors of enabled) {
+        await page.emulateMedia({ colorScheme: colors.scheme });
+        await expect(workspace).not.toHaveCSS(
+          "background-color",
+          colors.workspace,
+        );
+        await expect(note).not.toHaveCSS("background-color", colors.note);
+        await expect(editor).not.toHaveCSS("background-color", colors.editor);
+        await expect(editor).toHaveCSS("outline-style", "dashed");
+        await expectContrast(editor, "outline-color", 3);
+        await expectContrast(editor);
+        await expect(selectedMode).toHaveCSS("outline-style", "solid");
+        await expect(selectedMode).toHaveCSS("outline-offset", "-2px");
+        await expectContrast(selectedMode, "outline-color", 3);
+        await expect(inactiveMode).toHaveCSS("outline-style", "none");
+        for (const row of [workspace, note]) {
+          await expect(row).toHaveCSS("outline-style", "dashed");
+          await expectContrast(row, "outline-color", 3);
+        }
+        await expectContrast(note.locator("span").first());
+        await expectContrast(
+          dot,
+          "background-color",
+          3,
+          undefined,
+          "parentElement",
+        );
+      }
+    } finally {
+      finishRequest();
+    }
+    await expect(note).toBeEnabled();
+    await expect(editor).toBeEditable();
+  });
+}

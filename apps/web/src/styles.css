@@ -878,6 +878,14 @@ main {
 dialog {
   background: var(--surface);
 }
+.source-editor:disabled,
+.tiptap[contenteditable="false"] {
+  background: var(--subtle);
+  color: var(--muted);
+  outline: 1px dashed var(--control-border);
+  outline-offset: -2px;
+  cursor: not-allowed;
+}
 .tiptap:focus-visible,
 .source-editor:focus-visible,
 .changes-pane summary:focus-visible,
