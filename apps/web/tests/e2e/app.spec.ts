@@ -701,18 +701,15 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   const metadataPath = "/repositories/1";
   const manualPath = `/repos/${repository}`;
   const requests: { path: string; authorization?: string }[] = [];
-  await page.route(
-    /https:\/\/api\.github\.com\/(repos|repositories)\//,
-    async (route) => {
-      const request = route.request();
-      const path = new URL(request.url()).pathname;
-      requests.push({ path, authorization: request.headers().authorization });
-      if (path !== metadataPath && path !== manualPath) return route.fallback();
-      await route.fulfill({
-        json: { id: 2, full_name: repository, default_branch: "main" },
-      });
-    },
-  );
+  await page.route("https://api.github.com/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    requests.push({ path, authorization: request.headers().authorization });
+    if (path !== metadataPath && path !== manualPath) return route.fallback();
+    await route.fulfill({
+      json: { id: 2, full_name: repository, default_branch: "main" },
+    });
+  });
 
   await page.goto("/");
   await page
@@ -729,10 +726,33 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   const dialog = page.getByRole("dialog");
   const address = dialog.getByLabel("Repository address");
   await expect(address).toHaveValue(repository);
-  await address.fill(`https://github.com/${repository}`);
   await expect(result).toHaveAttribute("aria-pressed", "true");
   const token = dialog.getByLabel("Repository personal access token");
-  await token.fill(oldToken);
+  const submit = dialog.getByRole("button", {
+    name: "Add repository",
+    exact: true,
+  });
+  requests.length = 0;
+  for (const draft of ["", oldToken]) {
+    if (draft) await token.fill(draft);
+    await address.fill(`https://github.com/${repository}`);
+    await expect(address).toHaveAccessibleDescription(
+      /Reselect the repository from the list or enter an unambiguous owner\/repository address/,
+    );
+    await expect(result).toHaveAttribute("aria-pressed", "false");
+    await expect(token).toHaveValue(draft);
+    await expect(submit).toBeDisabled();
+    await address.press("Enter");
+    await address.evaluate((input: HTMLInputElement) =>
+      input.form!.requestSubmit(),
+    );
+    await expect(submit).toBeDisabled();
+    expect(requests).toEqual([]);
+    await result.click();
+    await expect(address).toHaveValue(repository);
+    await expect(result).toHaveAttribute("aria-pressed", "true");
+    await expect(submit).toBeEnabled();
+  }
   await dialog.getByRole("button", { name: "writer/other Public" }).click();
   await expect(token).not.toBeEditable();
   await expect(dialog.locator("#add-token-status")).toContainText(
@@ -740,14 +760,13 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   );
   await address.fill(repository);
   await expect(token).toBeEditable();
-  const submit = dialog.getByRole("button", {
-    name: "Add repository",
-    exact: true,
-  });
   await submit.click();
   await expect(dialog.getByRole("alert")).toContainText(
     "GitHub returned a different repository than expected",
   );
+  const close = dialog.getByRole("button", { name: "Close dialog" });
+  const heading = dialog.getByRole("heading", { name: "Add a repository" });
+  await expect(close).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: testInfo.outputPath("add-repository.png") });
   const expectedMetadataRequest = {
     path: metadataPath,
@@ -755,6 +774,7 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   };
   expect(requests).toEqual([expectedMetadataRequest]);
 
+  await page.setViewportSize({ width: 390, height: 540 });
   await submit.click();
   await expect
     .poll(() => requests)
@@ -762,8 +782,16 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   await expect(dialog.getByRole("alert")).toContainText(
     "Close and reopen Add a repository",
   );
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await dialog.evaluate((element) => (element.scrollTop = 42));
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await page.screenshot({
+    path: testInfo.outputPath("add-repository-compact.png"),
+  });
 
-  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await close.click();
   await page.getByRole("button", { name: "Add your first repository" }).click();
   await expect(address).toHaveValue("");
   await expect(token).toHaveValue("");

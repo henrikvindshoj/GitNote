@@ -55,18 +55,29 @@ export function validateRepositoryFullName(value: string): RepositoryFullName {
   return value as RepositoryFullName;
 }
 
+export class AmbiguousRepositoryAddressError extends Error {
+  constructor() {
+    super(
+      "This URL could refer to two repositories. Reselect the repository from the list or enter an unambiguous owner/repository address.",
+    );
+  }
+}
+
 export function repositoryAddress(
   input: string,
   ...knownNames: (string | undefined)[]
 ): RepositoryFullName {
-  const name = input
-    .trim()
-    .replace(/^https:\/\/github\.com\//, "")
-    .replace(/\/+$/, "");
+  const address = input.trim().replace(/\/+$/, "");
+  const prefix = "https://github.com/";
+  const isUrl = address.startsWith(prefix);
+  const name = isUrl ? address.slice(prefix.length) : address;
   const exactName = knownNames.find(
     (knownName) => knownName?.toLowerCase() === name.toLowerCase(),
   );
-  return validateRepositoryFullName(exactName ?? name.replace(/\.git$/, ""));
+  const parsedName = name.replace(/\.git$/, "");
+  if (isUrl && exactName && name !== parsedName)
+    throw new AmbiguousRepositoryAddressError();
+  return validateRepositoryFullName(exactName ?? parsedName);
 }
 
 export function safePath(input: string, markdown = false): string {

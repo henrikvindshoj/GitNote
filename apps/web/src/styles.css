@@ -1033,6 +1033,15 @@ dialog::backdrop {
   margin-bottom: 18px;
   gap: 15px;
 }
+dialog:has(.discovery) {
+  scroll-padding-top: 56px;
+}
+dialog:has(.discovery) > .dialog-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+}
 .dialog-heading h2 {
   margin: 0;
   font-size: 21px;

@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import {
   addPath,
+  AmbiguousRepositoryAddressError,
   changes,
   fileName,
   parentPath,
@@ -262,6 +263,10 @@ export default function App() {
   } catch (cause) {
     addressError = cause;
   }
+  const ambiguityMessage =
+    addressError instanceof AmbiguousRepositoryAddressError
+      ? addressError.message
+      : "";
   const normalizedAddress = fullName?.toLowerCase() ?? "";
   const selectedRepositoryId =
     discoveredRepository?.full_name.toLowerCase() === normalizedAddress
@@ -398,7 +403,8 @@ export default function App() {
     setError("");
   }
   async function addRepository() {
-    if (disabled || !online || tokenDestinationChanged) return;
+    if (disabled || !online || ambiguityMessage || tokenDestinationChanged)
+      return;
     const override = addToken?.value.trim() ?? "";
     await run("Downloading repository…", async () => {
       if (!fullName) throw addressError;
@@ -1100,16 +1106,22 @@ export default function App() {
                     placeholder="owner/repository or GitHub URL"
                     value={address}
                     disabled={!!busy}
+                    aria-invalid={ambiguityMessage ? true : undefined}
+                    aria-describedby="add-address-status"
                     onChange={(e) => setAddress(e.target.value)}
                   />
                 </label>
+                <div id="add-address-status" role="status">
+                  {ambiguityMessage}
+                </div>
                 {repositoryTokenField}
                 <p className="muted" id="add-token-hint">
                   After entering an address, you can add a token for its
                   download and sync until the page closes or reloads.
                 </p>
                 <div id="add-token-status" role="status">
-                  {tokenDestinationChanged &&
+                  {!ambiguityMessage &&
+                    tokenDestinationChanged &&
                     (normalizedAddress
                       ? `This token belongs to your previous repository choice. ${matchesTokenAddress ? "The selected repository has a different identity." : `Restore ${addToken.address} to use it.`} Discard the token to enter another one or download ${token ? "with your account token" : "anonymously"}.`
                       : "Restore the repository address to use the token you entered.")}
@@ -1130,7 +1142,12 @@ export default function App() {
                   )}
                   <button
                     className="primary"
-                    disabled={!!busy || !online || tokenDestinationChanged}
+                    disabled={
+                      !!busy ||
+                      !online ||
+                      !!ambiguityMessage ||
+                      tokenDestinationChanged
+                    }
                   >
                     Add repository
                   </button>
