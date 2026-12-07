@@ -535,7 +535,7 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await page.getByRole("button", { name: "writer/other Public" }).click();
   await expect(tokenInput).toHaveValue(repositoryToken);
   await expect(tokenInput).not.toBeEditable();
-  await expect(tokenStatus).toContainText("Restore Writer/Notes");
+  await expect(tokenStatus).toContainText("Restore writer/notes");
   await expect(tokenStatus).toContainText("with your account token");
   await address.fill("https://github.com/Writer/Notes.git");
   await expect(tokenInput).toHaveValue(repositoryToken);
