@@ -22,21 +22,6 @@ function transport(responses: unknown[]) {
       }),
   );
 }
-function renamedMetadata(fullName: string) {
-  const response = Response.json({
-    ...repository,
-    full_name: fullName,
-    default_branch: "main",
-  });
-  Object.defineProperties(response, {
-    redirected: { value: true },
-    url: { value: "https://api.github.com/repositories/1" },
-  });
-  const redirect = new Response(null, { status: 301 });
-  Object.defineProperty(redirect, "type", { value: "opaqueredirect" });
-  return async (_url: RequestInfo | URL, request?: RequestInit) =>
-    request?.redirect === "follow" ? response : redirect;
-}
 describe("GitHub integration", () => {
   it("commits all changes over the base tree, then updates the branch without force", async () => {
     const fetch = transport([
@@ -52,12 +37,14 @@ describe("GitHub integration", () => {
       "Writer",
       "writer@example.com",
     );
-    expect(fetch.mock.calls[0][0]).toBe(
-      "https://api.github.com/repos/writer/notes",
-    );
-    expect(fetch.mock.calls[1][0]).toContain("heads/notes%2Fmain");
-    expect(fetch.mock.calls[0][1]?.redirect).toBe("follow");
-    for (const [, request] of fetch.mock.calls.slice(1)) {
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "https://api.github.com/repositories/1",
+      "https://api.github.com/repositories/1/git/ref/heads/notes%2Fmain",
+      "https://api.github.com/repositories/1/git/trees",
+      "https://api.github.com/repositories/1/git/commits",
+      "https://api.github.com/repositories/1/git/refs/heads/notes%2Fmain",
+    ]);
+    for (const [, request] of fetch.mock.calls) {
       expect(request).toMatchObject({
         cache: "no-store",
         redirect: "error",
@@ -91,11 +78,12 @@ describe("GitHub integration", () => {
   it("syncs a renamed copy by ID with the selected token", async () => {
     const fullName = "writer/new-notes";
     const fetch = transport([
+      { ...repository, full_name: fullName },
       { object: { sha: workspace.head } },
       { sha: "tree" },
       { sha: "commit" },
       {},
-    ]).mockImplementationOnce(renamedMetadata(fullName));
+    ]);
     const result = await new GitHubClient("repository-token", fetch).sync(
       workspace,
       "Update",
@@ -107,16 +95,14 @@ describe("GitHub integration", () => {
       fullName,
       head: "commit",
     });
-    expect(fetch.mock.calls[0][0]).toBe(
-      "https://api.github.com/repos/writer/notes",
-    );
-    expect(fetch.mock.calls.slice(1).map(([url]) => url)).toEqual([
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "https://api.github.com/repositories/1",
       "https://api.github.com/repositories/1/git/ref/heads/notes%2Fmain",
       "https://api.github.com/repositories/1/git/trees",
       "https://api.github.com/repositories/1/git/commits",
       "https://api.github.com/repositories/1/git/refs/heads/notes%2Fmain",
     ]);
-    for (const [, request] of fetch.mock.calls.slice(1))
+    for (const [, request] of fetch.mock.calls)
       expect(request?.redirect).toBe("error");
     for (const [, request] of fetch.mock.calls)
       expect(request?.headers).toHaveProperty(
@@ -129,15 +115,11 @@ describe("GitHub integration", () => {
     const destinations: number[] = [];
     const fetch = vi.fn<typeof globalThis.fetch>(async (url, request) => {
       const path = new URL(String(url)).pathname;
-      if (path === "/repos/writer/notes") {
-        const metadata = Response.json({
-          ...repository,
-          id: namedRepositoryId,
-        });
+      if (path === "/repositories/1") {
         namedRepositoryId = 2;
-        return metadata;
+        return Response.json(repository);
       }
-      const id = path.startsWith("/repos/writer/notes/git/")
+      const id = path.startsWith("/repos/writer/notes")
         ? namedRepositoryId
         : Number(path.split("/")[2]);
       if (request?.method !== "GET") destinations.push(id);
@@ -153,6 +135,11 @@ describe("GitHub integration", () => {
       "writer@example.com",
     );
     expect(destinations).toEqual([1, 1, 1]);
+    expect(
+      fetch.mock.calls.every(([url]) =>
+        String(url).startsWith("https://api.github.com/repositories/1"),
+      ),
+    ).toBe(true);
     expect(result.head).toBe("commit");
   });
   it("refuses to write when the repository ID has changed", async () => {
@@ -164,8 +151,11 @@ describe("GitHub integration", () => {
         "Writer",
         "writer@example.com",
       ),
-    ).rejects.toThrow("A different repository now uses this address");
-    expect(fetch).toHaveBeenCalledTimes(1);
+    ).rejects.toThrow("GitHub returned a different repository than expected");
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://api.github.com/repositories/1",
+      expect.objectContaining({ redirect: "error" }),
+    );
     expect(workspace.notes[0].base).toBe("# Hello");
   });
   it("refuses to write if the remote has advanced", async () => {
@@ -212,9 +202,9 @@ describe("GitHub integration", () => {
     expect(workspace.notes[0].base).toBe("# Hello");
   });
   it("rejects a repository redirect without resolving an unpinned address", async () => {
-    const fetch = transport([]).mockImplementationOnce(
-      renamedMetadata("writer/new-notes"),
-    );
+    const redirect = new Response(null, { status: 301 });
+    Object.defineProperty(redirect, "type", { value: "opaqueredirect" });
+    const fetch = transport([]).mockResolvedValueOnce(redirect);
     const onResolved = vi.fn();
     await expect(
       new GitHubClient("token", fetch).download(
@@ -229,28 +219,30 @@ describe("GitHub integration", () => {
     );
     expect(onResolved).not.toHaveBeenCalled();
   });
-  it("follows a renamed repository's metadata redirect and downloads by ID with the selected token", async () => {
+  it("downloads a renamed repository by ID with the selected token", async () => {
     const fetch = transport([
+      { ...repository, full_name: "writer/new-notes", default_branch: "main" },
       { object: { sha: "head" } },
       { tree: { sha: "tree" } },
       { truncated: false, tree: [] },
-    ]).mockImplementationOnce(renamedMetadata("writer/new-notes"));
+    ]);
     const result = await new GitHubClient("token", fetch).download(
       repositoryAddress("writer/old-notes"),
       repository.id,
     );
     expect(result.fullName).toBe("writer/new-notes");
-    expect(fetch.mock.calls[0][0]).toBe(
-      "https://api.github.com/repos/writer/old-notes",
-    );
-    for (const [url, request] of fetch.mock.calls.slice(1)) {
-      expect(url).toContain("/repositories/1/git/");
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "https://api.github.com/repositories/1",
+      "https://api.github.com/repositories/1/git/ref/heads/main",
+      "https://api.github.com/repositories/1/git/commits/head",
+      "https://api.github.com/repositories/1/git/trees/tree?recursive=1",
+    ]);
+    for (const [, request] of fetch.mock.calls) {
       expect(request?.redirect).toBe("error");
-    }
-    for (const [, request] of fetch.mock.calls)
       expect(request?.headers).toHaveProperty("Authorization", "Bearer token");
+    }
   });
-  it("rejects a reused repository address before reading any Git content", async () => {
+  it("rejects metadata with an unexpected ID before reading any Git content", async () => {
     const fetch = transport([{ ...repository, id: 2 }]);
     const onResolved = vi.fn();
     await expect(
@@ -262,7 +254,10 @@ describe("GitHub integration", () => {
     ).rejects.toThrow(
       /Close and reopen Add a repository.*current address.*token/,
     );
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://api.github.com/repositories/1",
+      expect.objectContaining({ redirect: "error" }),
+    );
     expect(onResolved).not.toHaveBeenCalled();
   });
   it("reports the resolved repository ID before starting a download that can fail", async () => {

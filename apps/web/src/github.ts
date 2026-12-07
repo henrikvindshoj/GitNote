@@ -1,7 +1,6 @@
 import {
   changes,
   isMarkdown,
-  validateRepositoryFullName,
   visiblePath,
   type GitHubUser,
   type Repository,
@@ -25,6 +24,14 @@ export class GitHubRequestError extends Error {
   }
 }
 
+export class RepositoryIdentityError extends Error {
+  constructor() {
+    super(
+      "GitHub returned a different repository than expected. Close and reopen Add a repository. Enter the intended repository’s current address or select it from a refreshed list, then enter its token if needed.",
+    );
+  }
+}
+
 export class GitHubClient {
   constructor(
     private token = "",
@@ -34,7 +41,7 @@ export class GitHubClient {
     path: string,
     method = "GET",
     body?: unknown,
-    redirect: RequestRedirect = "error",
+    redirect: "error" | "manual" = "error",
   ): Promise<T> {
     const response = await this.transport(`${API}${path}`, {
       method,
@@ -46,7 +53,6 @@ export class GitHubClient {
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
       cache: "no-store",
-      // Fetch retains Authorization on same-origin redirects and strips it across origins.
       redirect,
       signal: AbortSignal.timeout(60_000),
     }).catch(() => {
@@ -58,8 +64,6 @@ export class GitHubClient {
       throw new Error(
         "GitHub redirected this repository address. Confirm the repository’s current address on GitHub, then enter it in Add a repository.",
       );
-    if (response.redirected && new URL(response.url).origin !== API)
-      throw new Error("GitHub redirected the request outside its API.");
     if (!response.ok) throw new GitHubRequestError(response.status);
     return response.json().catch(() => {
       throw new Error("GitHub returned an invalid response.");
@@ -78,29 +82,25 @@ export class GitHubClient {
       if (batch.length < 100) return repositories;
     }
   }
-  private repository(fullName: RepositoryFullName, hasExpectedId: boolean) {
+  private repositoryByName(fullName: RepositoryFullName) {
     const path = `/repos/${fullName.split("/").map(segment).join("/")}`;
     // Let an unpinned address report a redirect without requesting its destination.
-    return this.request<Repository>(
-      path,
-      "GET",
-      undefined,
-      hasExpectedId ? "follow" : "manual",
-    );
+    return this.request<Repository>(path, "GET", undefined, "manual");
+  }
+  private repositoryById(id: string) {
+    return this.request<Repository>(`/repositories/${segment(id)}`);
   }
   async download(
     fullName: RepositoryFullName,
     expectedId?: number,
     onRepositoryResolved?: (id: number) => void,
   ): Promise<Workspace> {
-    const repository = await this.repository(
-      fullName,
-      expectedId !== undefined,
-    );
+    const repository =
+      expectedId === undefined
+        ? await this.repositoryByName(fullName)
+        : await this.repositoryById(String(expectedId));
     if (expectedId !== undefined && repository.id !== expectedId)
-      throw new Error(
-        "A different repository now uses this address. Close and reopen Add a repository. Enter the intended repository’s current address or select it from a refreshed list, then enter its token if needed.",
-      );
+      throw new RepositoryIdentityError();
     onRepositoryResolved?.(repository.id);
     const path = `/repositories/${segment(String(repository.id))}`;
     const ref = await this.request<{ object: { sha: string } }>(
@@ -188,13 +188,10 @@ export class GitHubClient {
       throw new Error("Enter a commit message, author name, and valid email.");
     const changed = changes(workspace);
     if (!changed.length) return workspace;
-    const repository = await this.repository(
-      validateRepositoryFullName(workspace.fullName),
-      true,
-    );
+    const repository = await this.repositoryById(workspace.id);
     if (String(repository.id) !== workspace.id)
       throw new Error(
-        "A different repository now uses this address. Your edits are safe locally. Export them before adding a fresh copy.",
+        "GitHub returned a different repository than expected. Your edits are safe locally. Export them before adding a fresh copy.",
       );
     // Keep Git operations bound to the verified ID if the name changes mid-sync.
     const path = `/repositories/${segment(workspace.id)}`;

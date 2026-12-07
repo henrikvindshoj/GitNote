@@ -43,14 +43,14 @@ async function mockGitHub(
           private: false,
         },
       ];
-    else if (path === `/repos/${repository}`)
+    else if (path === `/repos/${repository}` || path === "/repositories/1")
       body = {
         id: 1,
         full_name: repository,
         default_branch: branch,
         private: privateRepository,
       };
-    else if (path === "/repos/writer/other")
+    else if (path === "/repos/writer/other" || path === "/repositories/2")
       body = { id: 2, full_name: "writer/other", default_branch: "main" };
     else if (path.endsWith(`/git/ref/heads/${branch}`))
       body = { object: { sha: "head1" } };
@@ -641,16 +641,20 @@ test("rejects a stale discovery selection before downloading repository contents
   page,
 }) => {
   await mockGitHub(page);
-  const credentials: (string | undefined)[] = [];
-  await page.route(/https:\/\/api\.github\.com\/repos\//, async (route) => {
-    const request = route.request();
-    credentials.push(request.headers().authorization);
-    if (new URL(request.url()).pathname === "/repos/writer/notes")
-      return route.fulfill({
-        json: { id: 2, full_name: "writer/notes", default_branch: "main" },
-      });
-    await route.fallback();
-  });
+  const requests: { path: string; authorization?: string }[] = [];
+  await page.route(
+    /https:\/\/api\.github\.com\/(repos|repositories)\//,
+    async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      requests.push({ path, authorization: request.headers().authorization });
+      if (path === "/repositories/1")
+        return route.fulfill({
+          json: { id: 2, full_name: "writer/notes", default_branch: "main" },
+        });
+      await route.fallback();
+    },
+  );
   await page.goto("/");
   await page
     .getByRole("button", { name: "GitHub account", exact: true })
@@ -676,9 +680,11 @@ test("rejects a stale discovery selection before downloading repository contents
     .getByRole("button", { name: "Add repository", exact: true })
     .click();
   await expect(dialog.getByRole("alert")).toContainText(
-    "A different repository now uses this address",
+    "GitHub returned a different repository than expected",
   );
-  expect(credentials).toEqual(["Bearer test-repository-token"]);
+  expect(requests).toEqual([
+    { path: "/repositories/1", authorization: "Bearer test-repository-token" },
+  ]);
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await expect(
     page.getByRole("button", { name: "Add your first repository" }),
@@ -689,10 +695,11 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   page,
 }, testInfo) => {
   const repository = "writer/notes.git";
-  const token = "test-token-not-real";
+  const oldToken = "test-stale-repository-token";
+  const newToken = "test-token-not-real";
   await mockGitHub(page, true, repository);
-  let metadataId = 2;
-  const metadataPath = `/repos/${repository}`;
+  const metadataPath = "/repositories/1";
+  const manualPath = `/repos/${repository}`;
   const requests: { path: string; authorization?: string }[] = [];
   await page.route(
     /https:\/\/api\.github\.com\/(repos|repositories)\//,
@@ -700,9 +707,9 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
       const request = route.request();
       const path = new URL(request.url()).pathname;
       requests.push({ path, authorization: request.headers().authorization });
-      if (path !== metadataPath) return route.fallback();
+      if (path !== metadataPath && path !== manualPath) return route.fallback();
       await route.fulfill({
-        json: { id: metadataId, full_name: repository, default_branch: "main" },
+        json: { id: 2, full_name: repository, default_branch: "main" },
       });
     },
   );
@@ -724,27 +731,49 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   await page.getByRole("button", { name: "Add your first repository" }).click();
   await expect(dialog.getByLabel("Repository address")).toHaveValue(repository);
   await expect(result).toHaveAttribute("aria-pressed", "true");
-  await dialog.getByLabel("Repository personal access token").fill(token);
+  const token = dialog.getByLabel("Repository personal access token");
+  await token.fill(oldToken);
   const submit = dialog.getByRole("button", {
     name: "Add repository",
     exact: true,
   });
   await submit.click();
   await expect(dialog.getByRole("alert")).toContainText(
-    "A different repository now uses this address",
+    "GitHub returned a different repository than expected",
   );
   await page.screenshot({ path: testInfo.outputPath("add-repository.png") });
   const expectedMetadataRequest = {
     path: metadataPath,
-    authorization: `Bearer ${token}`,
+    authorization: `Bearer ${oldToken}`,
   };
   expect(requests).toEqual([expectedMetadataRequest]);
 
-  metadataId = 1;
+  await submit.click();
+  await expect
+    .poll(() => requests)
+    .toEqual([expectedMetadataRequest, expectedMetadataRequest]);
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Close and reopen Add a repository",
+  );
+
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await page.getByRole("button", { name: "Add your first repository" }).click();
+  const address = dialog.getByLabel("Repository address");
+  await expect(address).toHaveValue("");
+  await expect(token).toHaveValue("");
+  await expect(result).toHaveAttribute("aria-pressed", "false");
+  await address.fill(`https://github.com/${repository}.git`);
+  await token.fill(newToken);
   await submit.click();
   await expect(page.getByRole("heading", { name: "notes.git" })).toBeVisible();
-  expect(requests[1]).toEqual(expectedMetadataRequest);
-  expect(requests[2]?.path).toBe("/repositories/1/git/ref/heads/main");
+  expect(requests[2]).toEqual({
+    path: manualPath,
+    authorization: `Bearer ${newToken}`,
+  });
+  expect(requests[3]?.path).toBe("/repositories/2/git/ref/heads/main");
+  expect(requests.slice(2).map(({ authorization }) => authorization)).toEqual(
+    Array(6).fill(`Bearer ${newToken}`),
+  );
 });
 
 test("stops a manual download at a repository redirect and saves no copy", async ({
@@ -837,29 +866,14 @@ test("binds a manually entered token to the first repository ID across download 
   metadataId = 2;
   failBlob = false;
   await submit.click();
-  await expect(alert).toContainText(
-    "A different repository now uses this address",
-  );
-  await expect(alert).toContainText("Close and reopen Add a repository");
-  expect(requests).toEqual([metadataPath]);
-  await expect(page.locator(".workspace-list .workspace")).toHaveCount(0);
-
-  await dialog.getByRole("button", { name: "Close dialog" }).click();
-  await add.click();
-  await dialog
-    .getByLabel("Repository address")
-    .fill("https://github.com/writer/notes.git");
-  const tokenField = dialog.getByLabel("Repository personal access token");
-  await expect(tokenField).toHaveValue("");
-  await tokenField.fill("test-token-not-real");
-  await submit.click();
   await expect(
     page.getByRole("heading", { name: "notes", exact: true }),
   ).toBeVisible();
-  expect(requests.slice(1, 3)).toEqual([
-    metadataPath,
-    "/repositories/2/git/ref/heads/main",
+  expect(requests.slice(0, 2)).toEqual([
+    "/repositories/1",
+    "/repositories/1/git/ref/heads/main",
   ]);
+  expect(requests).toHaveLength(6);
 });
 
 test("keeps Add repository and its token draft open during a rejected download", async ({
