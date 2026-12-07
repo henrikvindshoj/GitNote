@@ -576,6 +576,36 @@ test("keeps private notes and pending edits offline after repository tokens are 
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
   });
+  const persisted = await page.evaluate(async () => {
+    const workspaces = await new Promise<unknown[]>((resolve, reject) => {
+      const open = indexedDB.open("gitnote-web");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const transaction = db.transaction("workspaces");
+        const read = transaction.objectStore("workspaces").getAll();
+        transaction.oncomplete = () => {
+          db.close();
+          resolve(read.result);
+        };
+        transaction.onerror = () => reject(transaction.error);
+      };
+    });
+    const cachedURLs = await Promise.all(
+      (await caches.keys()).map(async (name) =>
+        (await (await caches.open(name)).keys()).map((request) => request.url),
+      ),
+    );
+    return JSON.stringify({
+      workspaces,
+      localStorage,
+      sessionStorage,
+      cachedURLs,
+    });
+  });
+  expect(persisted).toContain("Synced without an account");
+  expect(persisted).not.toContain("test-token-not-real");
+  expect(persisted).not.toContain("api.github.com");
   await page.reload();
   await expect(page.getByRole("button", { name: /README.md/ })).toBeVisible();
   await page.emulateMedia({ colorScheme: "dark" });
