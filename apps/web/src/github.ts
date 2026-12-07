@@ -78,13 +78,15 @@ export class GitHubClient {
       if (batch.length < 100) return repositories;
     }
   }
-  async download(address: string): Promise<Workspace> {
-    const repository = await this.request<Repository>(
-      repoPath(address),
-      "GET",
-      undefined,
-      true,
-    );
+  private repository(address: string) {
+    return this.request<Repository>(repoPath(address), "GET", undefined, true);
+  }
+  async download(address: string, expectedId?: number): Promise<Workspace> {
+    const repository = await this.repository(address);
+    if (expectedId !== undefined && repository.id !== expectedId)
+      throw new Error(
+        "A different repository now uses this address. Reload the repository list and select the intended repository.",
+      );
     const path = repoPath(repository.full_name);
     const ref = await this.request<{ object: { sha: string } }>(
       `${path}/git/ref/heads/${segment(repository.default_branch)}`,
@@ -171,12 +173,12 @@ export class GitHubClient {
       throw new Error("Enter a commit message, author name, and valid email.");
     const changed = changes(workspace);
     if (!changed.length) return workspace;
-    const path = repoPath(workspace.fullName);
-    const repository = await this.request<Repository>(path);
+    const repository = await this.repository(workspace.fullName);
     if (String(repository.id) !== workspace.id)
       throw new Error(
         "A different repository now uses this address. Your edits are safe locally. Export them before adding a fresh copy.",
       );
+    const path = repoPath(repository.full_name);
     const refPath = `${path}/git/refs/heads/${segment(workspace.branch)}`;
     const current = await this.request<{ object: { sha: string } }>(
       `${path}/git/ref/heads/${segment(workspace.branch)}`,
@@ -214,6 +216,7 @@ export class GitHubClient {
     await this.request(refPath, "PATCH", { sha: commit.sha, force: false });
     return {
       ...workspace,
+      fullName: repository.full_name,
       head: commit.sha,
       tree: tree.sha,
       notes: workspace.notes.map((note) => ({ ...note, base: note.content })),

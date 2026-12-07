@@ -3,6 +3,7 @@ import {
   useId,
   useRef,
   useState,
+  type ChangeEvent,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -146,6 +147,13 @@ export default function App() {
   const [repos, setRepos] = useState<Repository[]>([]);
   const [repoQuery, setRepoQuery] = useState("");
   const [address, setAddress] = useState("");
+  const [discoveredRepository, setDiscoveredRepository] =
+    useState<Repository>();
+  const [addToken, setAddToken] = useState<{
+    value: string;
+    address: string;
+    repositoryId?: number;
+  }>();
   const [newPath, setNewPath] = useState("");
   const [message, setMessage] = useState("Update notes");
   const [author, setAuthor] = useState("");
@@ -228,6 +236,20 @@ export default function App() {
   const syncToken = repositoryToken || token;
   const errorMessage = error instanceof Error ? error.message : error;
   const disabled = !!busy || !loaded || !hasLock;
+  let normalizedAddress = "";
+  try {
+    normalizedAddress = repositoryAddress(address).toLowerCase();
+  } catch {
+    // The address may be incomplete while the user is editing it.
+  }
+  const discoveredId =
+    discoveredRepository?.full_name.toLowerCase() === normalizedAddress
+      ? discoveredRepository.id
+      : undefined;
+  const tokenDestinationChanged =
+    addToken &&
+    (addToken.address !== normalizedAddress ||
+      addToken.repositoryId !== discoveredId);
   const repositoryTokenField = (
     <label>
       Repository personal access token
@@ -237,7 +259,28 @@ export default function App() {
         autoComplete="off"
         autoFocus={modal === "repository"}
         required={modal === "repository"}
-        disabled={!!busy}
+        disabled={
+          !!busy || (modal === "add" && !normalizedAddress && !addToken)
+        }
+        readOnly={modal === "add" && tokenDestinationChanged}
+        aria-describedby={
+          modal === "add" ? "add-token-hint add-token-status" : undefined
+        }
+        {...(modal === "add" && {
+          value: addToken?.value ?? "",
+          onChange: (event: ChangeEvent<HTMLInputElement>) => {
+            const value = event.target.value;
+            setAddToken(
+              value
+                ? {
+                    value,
+                    address: normalizedAddress,
+                    repositoryId: discoveredId,
+                  }
+                : undefined,
+            );
+          },
+        })}
       />
     </label>
   );
@@ -305,35 +348,25 @@ export default function App() {
   function openModal(next: Modal) {
     setError("");
     setNewPath("");
+    setAddToken(undefined);
+    if (next === "add") setDiscoveredRepository(undefined);
     setModal(next);
   }
-  function changeRepositoryAddress(next: string) {
-    setAddress(next);
-    const input = repositoryTokenInput.current;
-    if (!input?.value) return;
-    try {
-      if (
-        repositoryAddress(next).toLowerCase() ===
-        repositoryAddress(address).toLowerCase()
-      )
-        return;
-    } catch {
-      // An invalid address cannot identify the repository the token was entered for.
-    }
-    input.value = "";
-  }
-  async function addRepository(input: string) {
-    if (disabled || !online) return;
-    const override = repositoryTokenInput.current?.value.trim() ?? "";
+  async function addRepository() {
+    if (disabled || !online || tokenDestinationChanged) return;
+    const override = addToken?.value.trim() ?? "";
     await run("Downloading repository…", async () => {
-      const fullName = repositoryAddress(input);
+      const fullName = repositoryAddress(address);
       if (
         workspaces.some(
           (w) => w.fullName.toLowerCase() === fullName.toLowerCase(),
         )
       )
         throw new Error("This repository is already on this device.");
-      const next = await new GitHubClient(override || token).download(fullName);
+      const next = await new GitHubClient(override || token).download(
+        fullName,
+        discoveredId,
+      );
       if (workspaces.some((w) => w.id === next.id))
         throw new Error("This repository is already on this device.");
       await saveWorkspace(next);
@@ -342,6 +375,7 @@ export default function App() {
       selectWorkspace(next.id);
       setModal(null);
       setAddress("");
+      setAddToken(undefined);
     });
   }
   function createPath(event: FormEvent) {
@@ -884,6 +918,7 @@ export default function App() {
           close={() => {
             setModal(null);
             setError("");
+            setAddToken(undefined);
           }}
         >
           {errorMessage && (
@@ -997,7 +1032,7 @@ export default function App() {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  void addRepository(address);
+                  void addRepository();
                 }}
               >
                 <label>
@@ -1007,16 +1042,39 @@ export default function App() {
                     required
                     placeholder="owner/repository or GitHub URL"
                     value={address}
-                    onChange={(e) => changeRepositoryAddress(e.target.value)}
+                    disabled={!!busy}
+                    onChange={(e) => setAddress(e.target.value)}
                   />
                 </label>
                 {repositoryTokenField}
-                <p className="muted">
-                  Optional. Use this token for this repository’s download and
-                  sync until the page closes or reloads.
+                <p className="muted" id="add-token-hint">
+                  After entering an address, you can add a token for its
+                  download and sync until the page closes or reloads.
                 </p>
+                <div id="add-token-status" role="status">
+                  {tokenDestinationChanged &&
+                    (normalizedAddress
+                      ? `This token belongs to your previous repository choice. Restore that choice, or discard the token to enter another one or download ${token ? "with your account token" : "anonymously"}.`
+                      : "Restore the repository address to use the token you entered.")}
+                </div>
                 <div className="dialog-actions">
-                  <button className="primary" disabled={!!busy || !online}>
+                  {tokenDestinationChanged && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        setAddToken(undefined);
+                        if (normalizedAddress)
+                          repositoryTokenInput.current?.focus();
+                      }}
+                    >
+                      Discard token
+                    </button>
+                  )}
+                  <button
+                    className="primary"
+                    disabled={!!busy || !online || tokenDestinationChanged}
+                  >
                     Add repository
                   </button>
                 </div>
@@ -1061,8 +1119,8 @@ export default function App() {
                               workspaces.some((w) => w.id === String(r.id))
                             }
                             onClick={() => {
-                              changeRepositoryAddress(r.full_name);
-                              repositoryTokenInput.current?.focus();
+                              setAddress(r.full_name);
+                              setDiscoveredRepository(r);
                             }}
                           >
                             <BookOpen size={17} />

@@ -475,20 +475,47 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await expect(tokenInput).toHaveAttribute("type", "password");
   const address = page.getByLabel("Repository address");
   await tokenInput.fill(repositoryToken);
+  await address.fill("writer/");
+  await expect(submitAdd).toBeDisabled();
+  await expect(dialog.getByRole("status")).toContainText(
+    "Restore the repository address",
+  );
+  await expect(tokenInput).toHaveValue(repositoryToken);
   await address.fill("https://github.com/Writer/Notes.git");
   await expect(tokenInput).toHaveValue(repositoryToken);
-  await page.getByRole("button", { name: "writer/other Public" }).click();
-  await expect(tokenInput).toHaveValue("");
-  await tokenInput.fill(otherToken);
   await address.fill("writer/notes");
-  await expect(tokenInput).toHaveValue("");
-  await tokenInput.fill(repositoryToken);
   await submitAdd.click();
   const error = dialog.getByRole("alert");
   await expect(error).toContainText("GitHub 404");
   await expect(error).not.toContainText(repositoryToken);
   await expect(settings).toHaveCount(0);
   expectCredentials(repositoryToken, 6);
+
+  await address.fill("writer/other");
+  await expect(submitAdd).toBeDisabled();
+  await address.press("Enter");
+  expect(credentials).toEqual([]);
+  await address.fill("writer/notes");
+  await expect(tokenInput).toHaveValue(repositoryToken);
+  await expect(submitAdd).toBeEnabled();
+
+  await page.getByRole("button", { name: "writer/other Public" }).click();
+  await expect(tokenInput).toHaveValue(repositoryToken);
+  await expect(tokenInput).not.toBeEditable();
+  await expect(dialog.getByRole("status")).toContainText(
+    "with your account token",
+  );
+  await expect(submitAdd).toBeDisabled();
+  await address.press("Enter");
+  expect(credentials).toEqual([]);
+  await dialog.getByRole("button", { name: "Discard token" }).click();
+  await expect(tokenInput).toHaveValue("");
+  await expect(submitAdd).toBeEnabled();
+  await tokenInput.fill(otherToken);
+  await page.getByRole("button", { name: "writer/notes Private" }).click();
+  await expect(submitAdd).toBeDisabled();
+  await dialog.getByRole("button", { name: "Discard token" }).click();
+  await tokenInput.fill(repositoryToken);
   rejectBlob = false;
   await submitAdd.click();
   await expect(settings).toBeVisible();
@@ -569,6 +596,53 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await settings.click();
   await expect(
     page.getByRole("button", { name: "Set token", exact: true }),
+  ).toBeVisible();
+});
+
+test("rejects a stale discovery selection before downloading repository contents", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  const credentials: (string | undefined)[] = [];
+  await page.route(/https:\/\/api\.github\.com\/repos\//, async (route) => {
+    const request = route.request();
+    credentials.push(request.headers().authorization);
+    if (new URL(request.url()).pathname === "/repos/writer/notes")
+      return route.fulfill({
+        json: { id: 2, full_name: "writer/notes", default_branch: "main" },
+      });
+    await route.fallback();
+  });
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "GitHub account", exact: true })
+    .click();
+  await page
+    .getByLabel("Personal access token", { exact: true })
+    .fill("test-account-token");
+  await page
+    .getByRole("button", { name: "Connect account", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Add your first repository" }).click();
+  await page.getByRole("button", { name: "Load repositories" }).click();
+  await page.getByRole("button", { name: "writer/notes Private" }).click();
+  await page
+    .getByLabel("Repository personal access token")
+    .fill("test-repository-token");
+  await page
+    .getByLabel("Repository address")
+    .fill("https://github.com/writer/notes.git");
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByRole("button", { name: "Add repository", exact: true })
+    .click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "A different repository now uses this address",
+  );
+  expect(credentials).toEqual(["Bearer test-repository-token"]);
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await expect(
+    page.getByRole("button", { name: "Add your first repository" }),
   ).toBeVisible();
 });
 
