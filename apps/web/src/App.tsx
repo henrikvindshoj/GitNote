@@ -1192,10 +1192,9 @@ export default function App() {
                       className="secondary"
                       onClick={() => {
                         setAddToken(undefined);
-                        if (ambiguityMessage)
+                        if (ambiguityMessage || !normalizedAddress)
                           repositoryAddressInput.current?.focus();
-                        else if (normalizedAddress)
-                          repositoryTokenInput.current?.focus();
+                        else repositoryTokenInput.current?.focus();
                       }}
                     >
                       Discard token
@@ -1386,13 +1385,32 @@ export default function App() {
                     throw new Error(
                       "Save or export your local edits before syncing.",
                     );
+                  let githubAddressReused = workspace.githubAddressReused;
                   const next = await new GitHubClient(syncToken).sync(
                     workspace,
                     message,
                     author,
                     email,
+                    async (repository) => {
+                      const [resolved, markedCopies] = markReusedAddress({
+                        ...workspace,
+                        fullName: repository.full_name,
+                      });
+                      if (
+                        !markedCopies.length &&
+                        resolved.githubAddressReused === githubAddressReused
+                      )
+                        return;
+                      githubAddressReused = resolved.githubAddressReused;
+                      updateWorkspace(resolved, markedCopies);
+                      await writes.current;
+                      if (unsaved.current)
+                        throw new Error(
+                          "Could not save the verified repository address. Your edits remain on this device.",
+                        );
+                    },
                   );
-                  updateWorkspace(...markReusedAddress(next));
+                  updateWorkspace({ ...next, githubAddressReused });
                   await writes.current;
                   if (unsaved.current) return;
                   setModal(null);

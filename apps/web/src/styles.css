@@ -1161,6 +1161,12 @@ main > .alert {
 .alert button {
   padding: 2px;
 }
+dialog .alert.error {
+  flex-wrap: wrap;
+}
+dialog .alert.error button {
+  flex: none;
+}
 .busy {
   padding: 8px 25px;
   background: var(--subtle);

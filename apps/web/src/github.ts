@@ -175,6 +175,7 @@ export class GitHubClient {
     message: string,
     name: string,
     email: string,
+    onRepositoryResolved?: (repository: Repository) => Promise<void>,
   ): Promise<Workspace> {
     if (!this.token)
       throw new Error(
@@ -193,6 +194,7 @@ export class GitHubClient {
       throw new Error(
         "GitHub returned a different repository than expected. Your edits are safe locally. Export them before adding a fresh copy.",
       );
+    await onRepositoryResolved?.(repository);
     // Keep Git operations bound to the verified ID if the name changes mid-sync.
     const path = `/repositories/${segment(workspace.id)}`;
     const refPath = `${path}/git/refs/heads/${segment(workspace.branch)}`;

@@ -142,6 +142,32 @@ describe("GitHub integration", () => {
     ).toBe(true);
     expect(result.head).toBe("commit");
   });
+  it("awaits verified repository handling before a failing sync reads Git data", async () => {
+    const repository = {
+      id: 1,
+      full_name: "writer/renamed",
+      default_branch: "main",
+    };
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => Response.json(repository))
+      .mockImplementationOnce(async () => Response.json({}, { status: 404 }));
+    const onResolved = vi.fn(async () => {
+      await Promise.resolve();
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+    await expect(
+      new GitHubClient("token", fetch).sync(
+        workspace,
+        "Update",
+        "Writer",
+        "writer@example.com",
+        onResolved,
+      ),
+    ).rejects.toThrow("GitHub 404");
+    expect(onResolved).toHaveBeenCalledExactlyOnceWith(repository);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
   it("refuses to write when the repository ID has changed", async () => {
     const fetch = transport([{ id: 2 }, { object: { sha: workspace.head } }]);
     await expect(

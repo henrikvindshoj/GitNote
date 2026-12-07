@@ -494,6 +494,18 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await expect(tokenInput).toBeEditable();
   expectCredentials(accountToken, 2);
 
+  for (const invalidAddress of ["", "writer/"]) {
+    await address.fill(invalidAddress);
+    await expect(submitAdd).toBeDisabled();
+    const discard = dialog.getByRole("button", { name: "Discard token" });
+    await discard.focus();
+    await page.keyboard.press("Enter");
+    await expect(address).toBeFocused();
+    await expect(tokenInput).toHaveValue("");
+    await address.fill("writer/notes");
+    await tokenInput.fill(repositoryToken);
+  }
+
   await address.fill("writer/");
   await expect(submitAdd).toBeDisabled();
   await expect(tokenStatus).toContainText("Restore the repository address");
@@ -581,6 +593,13 @@ test("isolates repository tokens and applies changes on the next operation", asy
   });
   await expect(error).toBeInViewport({ ratio: 1 });
   await expect(settingsFromError).toBeInViewport({ ratio: 1 });
+  const [messageBounds, actionBounds] = await Promise.all([
+    error.boundingBox(),
+    settingsFromError.boundingBox(),
+  ]);
+  expect(actionBounds!.y).toBeGreaterThanOrEqual(
+    messageBounds!.y + messageBounds!.height,
+  );
   await page.screenshot({
     path: testInfo.outputPath("sync-auth-error-compact.png"),
   });
@@ -833,6 +852,57 @@ test("adds a repository at a reused address and preserves the older copy's pendi
   await page.reload();
   await expect(olderCopy).toBeVisible();
   await expect(link).toHaveCount(0);
+});
+
+test("persists address reuse when sync fails after repository verification", async ({
+  page,
+}) => {
+  const writes = await mockGitHub(page);
+  await addRepository(page);
+  const link = page.getByRole("link", { name: "View on GitHub" });
+  await expect(link).toHaveAttribute("href", "https://github.com/writer/notes");
+
+  await page.getByLabel("Add repository", { exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Repository address").fill("writer/other");
+  await dialog
+    .getByLabel("Repository personal access token")
+    .fill("test-other-repository-token");
+  await dialog.getByRole("button", { name: "Add repository" }).click();
+  await expect(link).toHaveAttribute("href", "https://github.com/writer/other");
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  const pending = "# Pending in the renamed repository";
+  await page.getByLabel("Markdown source").fill(pending);
+
+  await page.route("https://api.github.com/repositories/2", (route) =>
+    route.fulfill({
+      json: { id: 2, full_name: "Writer/Notes", default_branch: "main" },
+    }),
+  );
+  await page.route("**/repositories/2/git/ref/heads/main", (route) =>
+    route.fulfill({ status: 404, json: { message: "Not Found" } }),
+  );
+  await page.getByRole("button", { name: "Sync changes", exact: true }).click();
+  await dialog.getByLabel("Author name").fill("Writer");
+  await dialog.getByLabel("Author email").fill("writer@example.com");
+  await dialog.getByRole("button", { name: "Commit and sync" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("GitHub 404");
+  expect(writes).toEqual([]);
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await expect(link).toHaveCount(0);
+
+  await page.reload();
+  const sidebar = page.getByRole("navigation", { name: "Repositories" });
+  await sidebar.getByRole("button", { name: /\bID 1\b/ }).click();
+  await expect(link).toHaveCount(0);
+  await sidebar.getByRole("button", { name: /\bID 2\b/ }).click();
+  await expect(link).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Changes 1" })).toBeVisible();
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Note content" }),
+  ).toContainText(pending.slice(2));
 });
 
 for (const removedId of [1, 2]) {
