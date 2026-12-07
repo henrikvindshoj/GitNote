@@ -817,8 +817,6 @@ main {
   min-height: 300px;
 }
 .tiptap {
-  max-width: 820px;
-  margin: auto;
   min-height: 400px;
   padding: 45px 60px 80px;
   outline: none;
