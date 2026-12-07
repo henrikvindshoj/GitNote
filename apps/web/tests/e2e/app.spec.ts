@@ -1156,8 +1156,8 @@ test("keeps a legacy reused address hidden after offline removal and reload", as
   await expect(
     page.getByRole("button", { name: "Add your first repository" }),
   ).toBeEnabled();
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   await page.evaluate(async () => {
-    await navigator.serviceWorker.ready;
     await new Promise<void>((resolve, reject) => {
       const open = indexedDB.open("gitnote-web");
       open.onerror = () => reject(open.error);
