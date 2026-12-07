@@ -245,7 +245,7 @@ test("Write wraps long text and fenced code in narrow panes", async ({
     await page.setViewportSize({ width, height: 900 });
     await expect(editor).toBeEditable();
     await expect(editor).toHaveCSS("padding-left", padding);
-    await expect(editor.locator("p")).toHaveText(text);
+    await expect(editor.locator("p").first()).toHaveText(text);
     await expect(editor.locator("pre")).toHaveText(code);
     for (const area of [
       editor,
