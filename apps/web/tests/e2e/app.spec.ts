@@ -729,7 +729,9 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Add your first repository" }).click();
-  await expect(dialog.getByLabel("Repository address")).toHaveValue(repository);
+  const address = dialog.getByLabel("Repository address");
+  await expect(address).toHaveValue(repository);
+  await address.fill(`https://github.com/${repository}`);
   await expect(result).toHaveAttribute("aria-pressed", "true");
   const token = dialog.getByLabel("Repository personal access token");
   await token.fill(oldToken);
@@ -758,7 +760,6 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
 
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await page.getByRole("button", { name: "Add your first repository" }).click();
-  const address = dialog.getByLabel("Repository address");
   await expect(address).toHaveValue("");
   await expect(token).toHaveValue("");
   await expect(result).toHaveAttribute("aria-pressed", "false");

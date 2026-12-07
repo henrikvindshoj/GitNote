@@ -28,6 +28,20 @@ describe("repository addresses and paths", () => {
     );
     expect(repositoryAddress("writer/notes")).toBe("writer/notes");
   });
+  it("preserves a matching discovered name before stripping the clone suffix", () => {
+    expect(
+      repositoryAddress(
+        " https://github.com/writer/notes.git/ ",
+        "Writer/Notes.git",
+      ),
+    ).toBe("Writer/Notes.git");
+    expect(
+      repositoryAddress(
+        "https://github.com/writer/other.git",
+        "Writer/Notes.git",
+      ),
+    ).toBe("writer/other");
+  });
   it.each([
     "https://evil.test/writer/notes",
     "writer/notes/tree/main",
