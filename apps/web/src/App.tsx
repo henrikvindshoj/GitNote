@@ -157,9 +157,14 @@ export default function App() {
   const [address, setAddress] = useState("");
   const [discoveredRepository, setDiscoveredRepository] =
     useState<Repository>();
+  const [resolvedRepository, setResolvedRepository] = useState<{
+    address: RepositoryFullName;
+    id: number;
+    fullName: string;
+  }>();
   const [addToken, setAddToken] = useState<{
     value: string;
-    address: string;
+    address: RepositoryFullName;
     repositoryId?: number;
   }>();
   const [newPath, setNewPath] = useState("");
@@ -247,7 +252,13 @@ export default function App() {
   let fullName: RepositoryFullName | undefined;
   let addressError: unknown;
   try {
-    fullName = repositoryAddress(address, discoveredRepository?.full_name);
+    fullName = repositoryAddress(
+      address,
+      discoveredRepository?.full_name,
+      addToken?.address,
+      resolvedRepository?.address,
+      resolvedRepository?.fullName,
+    );
   } catch (cause) {
     addressError = cause;
   }
@@ -256,16 +267,23 @@ export default function App() {
     discoveredRepository?.full_name.toLowerCase() === normalizedAddress
       ? discoveredRepository.id
       : undefined;
-  const discoveredId =
+  const matchesResolvedRepository =
+    resolvedRepository &&
+    (resolvedRepository.address.toLowerCase() === normalizedAddress ||
+      resolvedRepository.fullName.toLowerCase() === normalizedAddress);
+  const matchesTokenAddress =
+    addToken?.address.toLowerCase() === normalizedAddress;
+  const expectedRepositoryId =
     selectedRepositoryId ??
-    (addToken?.address === normalizedAddress
-      ? addToken.repositoryId
-      : undefined);
+    (matchesResolvedRepository ? resolvedRepository.id : undefined) ??
+    (matchesTokenAddress ? addToken?.repositoryId : undefined);
+  const matchesTokenRepository =
+    addToken?.repositoryId !== undefined &&
+    addToken.repositoryId === expectedRepositoryId;
   const tokenDestinationChanged =
     addToken &&
-    (addToken.address !== normalizedAddress ||
-      (addToken.repositoryId !== undefined &&
-        addToken.repositoryId !== discoveredId));
+    !matchesTokenRepository &&
+    (!matchesTokenAddress || addToken.repositoryId !== undefined);
   const repositoryTokenField = (
     <label>
       Repository personal access token
@@ -287,11 +305,11 @@ export default function App() {
           onChange: (event: ChangeEvent<HTMLInputElement>) => {
             const value = event.target.value;
             setAddToken(
-              value
+              value && fullName
                 ? {
                     value,
-                    address: normalizedAddress,
-                    repositoryId: discoveredId,
+                    address: fullName,
+                    repositoryId: expectedRepositoryId,
                   }
                 : undefined,
             );
@@ -364,6 +382,7 @@ export default function App() {
   function clearAddDraft() {
     setAddress("");
     setDiscoveredRepository(undefined);
+    setResolvedRepository(undefined);
     setAddToken(undefined);
   }
   function openModal(next: Modal) {
@@ -389,10 +408,20 @@ export default function App() {
         throw new Error("This repository is already on this device.");
       const next = await new GitHubClient(override || token).download(
         fullName,
-        discoveredId,
-        override && addToken && discoveredId === undefined
-          ? (repositoryId) => setAddToken({ ...addToken, repositoryId })
-          : undefined,
+        expectedRepositoryId,
+        (repository) => {
+          setResolvedRepository({
+            address:
+              matchesResolvedRepository &&
+              resolvedRepository.id === repository.id
+                ? resolvedRepository.address
+                : fullName,
+            id: repository.id,
+            fullName: repository.full_name,
+          });
+          if (addToken && addToken.repositoryId === undefined)
+            setAddToken({ ...addToken, repositoryId: repository.id });
+        },
       );
       if (workspaces.some((w) => w.id === next.id))
         throw new Error("This repository is already on this device.");
@@ -1082,7 +1111,7 @@ export default function App() {
                 <div id="add-token-status" role="status">
                   {tokenDestinationChanged &&
                     (normalizedAddress
-                      ? `This token belongs to your previous repository choice. ${addToken.address === normalizedAddress ? "The selected repository has a different identity." : `Restore ${addToken.address} to use it.`} Discard the token to enter another one or download ${token ? "with your account token" : "anonymously"}.`
+                      ? `This token belongs to your previous repository choice. ${matchesTokenAddress ? "The selected repository has a different identity." : `Restore ${addToken.address} to use it.`} Discard the token to enter another one or download ${token ? "with your account token" : "anonymously"}.`
                       : "Restore the repository address to use the token you entered.")}
                 </div>
                 <div className="dialog-actions">
@@ -1141,7 +1170,7 @@ export default function App() {
                         .map((r) => (
                           <button
                             key={r.id}
-                            aria-pressed={discoveredId === r.id}
+                            aria-pressed={expectedRepositoryId === r.id}
                             disabled={
                               !!busy ||
                               !online ||
@@ -1151,7 +1180,7 @@ export default function App() {
                               setAddress(r.full_name);
                               setDiscoveredRepository(r);
                               if (
-                                addToken?.address ===
+                                addToken?.address.toLowerCase() ===
                                   r.full_name.toLowerCase() &&
                                 addToken.repositoryId === undefined
                               ) {
@@ -1168,7 +1197,7 @@ export default function App() {
                               {r.full_name}
                               <small>{r.private ? "Private" : "Public"}</small>
                             </span>
-                            {discoveredId === r.id ? (
+                            {expectedRepositoryId === r.id ? (
                               <Check size={16} aria-hidden="true" />
                             ) : (
                               <Plus size={16} aria-hidden="true" />

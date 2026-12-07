@@ -260,7 +260,7 @@ describe("GitHub integration", () => {
     );
     expect(onResolved).not.toHaveBeenCalled();
   });
-  it("reports the resolved repository ID before starting a download that can fail", async () => {
+  it("reports the resolved repository before starting a download that can fail", async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(
@@ -275,7 +275,10 @@ describe("GitHub integration", () => {
         onResolved,
       ),
     ).rejects.toThrow("GitHub 404");
-    expect(onResolved).toHaveBeenCalledExactlyOnceWith(repository.id);
+    expect(onResolved).toHaveBeenCalledExactlyOnceWith({
+      ...repository,
+      default_branch: "main",
+    });
   });
   it("uses the parsed repository name exactly for authenticated downloads", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () =>

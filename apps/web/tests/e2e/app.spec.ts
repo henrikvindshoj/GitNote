@@ -733,6 +733,13 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   await expect(result).toHaveAttribute("aria-pressed", "true");
   const token = dialog.getByLabel("Repository personal access token");
   await token.fill(oldToken);
+  await dialog.getByRole("button", { name: "writer/other Public" }).click();
+  await expect(token).not.toBeEditable();
+  await expect(dialog.getByRole("status")).toContainText(
+    `Restore ${repository} to use it.`,
+  );
+  await address.fill(repository);
+  await expect(token).toBeEditable();
   const submit = dialog.getByRole("button", {
     name: "Add repository",
     exact: true,
@@ -970,67 +977,118 @@ test("stops a manual download at a repository redirect and saves no copy", async
   await expect(addFirst).toBeVisible();
 });
 
-test("binds a manually entered token to the first repository ID across download retries", async ({
-  page,
-}) => {
-  await mockGitHub(page, true);
-  let metadataId = 1;
-  let failBlob = true;
-  const requests: string[] = [];
-  const metadataPath = "/repos/writer/notes";
-  await page.route(
-    /https:\/\/api\.github\.com\/(repos|repositories)\//,
-    async (route) => {
-      const path = new URL(route.request().url()).pathname;
-      requests.push(path);
-      if (path === metadataPath)
-        return route.fulfill({
-          json: {
-            id: metadataId,
-            full_name: "writer/notes",
-            default_branch: "main",
-          },
-        });
-      if (failBlob && path === "/repositories/1/git/blobs/blob1")
-        return route.fulfill({ status: 404, json: {} });
-      await route.fallback();
-    },
-  );
+for (const credential of ["anonymous", "account", "override"]) {
+  test(`keeps the resolved repository across ${credential} download retries and token changes`, async ({
+    page,
+  }) => {
+    await mockGitHub(page);
+    let metadataId = 1;
+    let failBlob = true;
+    const accountToken = "test-account-token";
+    const originalToken = "test-original-repository-token";
+    const replacementToken = "test-replacement-token";
+    const requests: { path: string; authorization?: string }[] = [];
+    const metadataPath = "/repos/writer/notes";
+    const canonicalName =
+      credential === "account" ? "writer/renamed-notes.git" : "writer/notes";
+    await page.route(
+      /https:\/\/api\.github\.com\/(repos|repositories)\//,
+      async (route) => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        requests.push({ path, authorization: request.headers().authorization });
+        if (path === metadataPath)
+          return route.fulfill({
+            json: {
+              id: metadataId,
+              full_name: "writer/notes",
+              default_branch: "main",
+            },
+          });
+        if (path === "/repositories/1")
+          return route.fulfill({
+            json: { id: 1, full_name: canonicalName, default_branch: "main" },
+          });
+        if (failBlob && path === "/repositories/1/git/blobs/blob1")
+          return route.fulfill({ status: 404, json: {} });
+        await route.fallback();
+      },
+    );
 
-  await page.goto("/");
-  const add = page.getByRole("button", { name: "Add your first repository" });
-  await add.click();
-  const dialog = page.getByRole("dialog");
-  const submit = dialog.getByRole("button", {
-    name: "Add repository",
-    exact: true,
+    await page.goto("/");
+    if (credential === "account") {
+      await page
+        .getByRole("button", { name: "GitHub account", exact: true })
+        .click();
+      await page
+        .getByLabel("Personal access token", { exact: true })
+        .fill(accountToken);
+      await page.getByRole("button", { name: "Connect account" }).click();
+    }
+    const add = page.getByRole("button", { name: "Add your first repository" });
+    await add.click();
+    const dialog = page.getByRole("dialog");
+    const submit = dialog.getByRole("button", {
+      name: "Add repository",
+      exact: true,
+    });
+    const address = dialog.getByLabel("Repository address");
+    await address.fill("writer/notes");
+    const tokenInput = dialog.getByLabel("Repository personal access token");
+    if (credential === "override") await tokenInput.fill(originalToken);
+
+    async function expectDownload(path: string, token?: string) {
+      await expect.poll(() => requests.length).toBe(6);
+      expect(requests.slice(0, 4).map((request) => request.path)).toEqual([
+        path,
+        "/repositories/1/git/ref/heads/main",
+        "/repositories/1/git/commits/head1",
+        "/repositories/1/git/trees/tree1",
+      ]);
+      expect(
+        requests
+          .slice(4)
+          .map((request) => request.path)
+          .sort(),
+      ).toEqual([
+        "/repositories/1/git/blobs/blob1",
+        "/repositories/1/git/blobs/blob2",
+      ]);
+      expect(requests.map((request) => request.authorization)).toEqual(
+        Array(6).fill(token ? `Bearer ${token}` : undefined),
+      );
+      requests.length = 0;
+    }
+
+    const fallbackToken = credential === "account" ? accountToken : undefined;
+    await submit.click();
+    const alert = dialog.getByRole("alert");
+    await expect(alert).toContainText("GitHub 404");
+    await expectDownload(
+      metadataPath,
+      credential === "override" ? originalToken : fallbackToken,
+    );
+    await expect(page.locator(".workspace-list .workspace")).toHaveCount(0);
+
+    metadataId = 2;
+    await tokenInput.fill("");
+    await submit.click();
+    await expect(alert).toContainText("GitHub 404");
+    await expectDownload("/repositories/1", fallbackToken);
+
+    await address.fill(canonicalName);
+    await tokenInput.fill(replacementToken);
+    failBlob = false;
+    await submit.click();
+    await expect(
+      page.getByRole("heading", {
+        name: canonicalName.split("/")[1],
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expectDownload("/repositories/1", replacementToken);
   });
-  await dialog.getByLabel("Repository address").fill("writer/notes");
-  await dialog
-    .getByLabel("Repository personal access token")
-    .fill("test-token-not-real");
-  await submit.click();
-  const alert = dialog.getByRole("alert");
-  await expect(alert).toContainText("GitHub 404");
-  expect(requests).toContain("/repositories/1/git/blobs/blob1");
-  await expect
-    .poll(() => requests)
-    .toContain("/repositories/1/git/blobs/blob2");
-  await expect(page.locator(".workspace-list .workspace")).toHaveCount(0);
-
-  requests.length = 0;
-  metadataId = 2;
-  failBlob = false;
-  await submit.click();
-  await expect(
-    page.getByRole("heading", { name: "notes", exact: true }),
-  ).toBeVisible();
-  expect(requests.slice(0, 2)).toEqual([
-    "/repositories/1",
-    "/repositories/1/git/ref/heads/main",
-  ]);
-  expect(requests).toHaveLength(6);
-});
+}
 
 test("keeps Add repository and its token draft open during a rejected download", async ({
   page,

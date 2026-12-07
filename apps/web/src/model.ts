@@ -57,15 +57,16 @@ export function validateRepositoryFullName(value: string): RepositoryFullName {
 
 export function repositoryAddress(
   input: string,
-  discoveredName?: string,
+  ...knownNames: (string | undefined)[]
 ): RepositoryFullName {
   const name = input
     .trim()
     .replace(/^https:\/\/github\.com\//, "")
     .replace(/\/+$/, "");
-  if (discoveredName?.toLowerCase() === name.toLowerCase())
-    return validateRepositoryFullName(discoveredName);
-  return validateRepositoryFullName(name.replace(/\.git$/, ""));
+  const exactName = knownNames.find(
+    (knownName) => knownName?.toLowerCase() === name.toLowerCase(),
+  );
+  return validateRepositoryFullName(exactName ?? name.replace(/\.git$/, ""));
 }
 
 export function safePath(input: string, markdown = false): string {
