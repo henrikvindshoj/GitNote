@@ -727,8 +727,6 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   const result = page.getByRole("button", { name: `${repository} Private` });
   await result.click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Close dialog" }).click();
-  await page.getByRole("button", { name: "Add your first repository" }).click();
   const address = dialog.getByLabel("Repository address");
   await expect(address).toHaveValue(repository);
   await address.fill(`https://github.com/${repository}`);
@@ -774,6 +772,94 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   expect(requests[3]?.path).toBe("/repositories/2/git/ref/heads/main");
   expect(requests.slice(2).map(({ authorization }) => authorization)).toEqual(
     Array(6).fill(`Bearer ${newToken}`),
+  );
+});
+
+test("discards a canceled discovery selection before using a pasted clone URL", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await page.route("https://api.github.com/user/repos*", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: 2,
+          full_name: "writer/notes.git",
+          default_branch: "main",
+          private: true,
+        },
+      ],
+    }),
+  );
+  const requests: { path: string; authorization?: string }[] = [];
+  await page.route(
+    /https:\/\/api\.github\.com\/(repos|repositories)\//,
+    async (route) => {
+      const request = route.request();
+      requests.push({
+        path: new URL(request.url()).pathname,
+        authorization: request.headers().authorization,
+      });
+      await route.fallback();
+    },
+  );
+
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "GitHub account", exact: true })
+    .click();
+  await page
+    .getByLabel("Personal access token", { exact: true })
+    .fill("test-account-token");
+  await page.getByRole("button", { name: "Connect account" }).click();
+  const add = page.getByRole("button", { name: "Add your first repository" });
+  const dialog = page.getByRole("dialog");
+  const address = dialog.getByLabel("Repository address");
+  const token = dialog.getByLabel("Repository personal access token");
+  const result = dialog.getByRole("button", {
+    name: "writer/notes.git Private",
+  });
+  await add.click();
+  await dialog.getByRole("button", { name: "Load repositories" }).click();
+  for (const dismiss of [
+    () => dialog.getByRole("button", { name: "Close dialog" }).click(),
+    () => page.keyboard.press("Escape"),
+  ]) {
+    await result.click();
+    await token.fill("test-discarded-token");
+    await dismiss();
+    await expect(dialog).toHaveCount(0);
+    await add.click();
+    await expect(address).toHaveValue("");
+    await expect(token).toHaveValue("");
+    await expect(result).toHaveAttribute("aria-pressed", "false");
+  }
+
+  await address.fill("https://github.com/writer/notes.git");
+  await token.fill("test-new-repository-token");
+  await dialog
+    .getByRole("button", { name: "Add repository", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "notes", exact: true }),
+  ).toBeVisible();
+  expect(requests.slice(0, 4).map(({ path }) => path)).toEqual([
+    "/repos/writer/notes",
+    "/repositories/1/git/ref/heads/main",
+    "/repositories/1/git/commits/head1",
+    "/repositories/1/git/trees/tree1",
+  ]);
+  expect(
+    requests
+      .slice(4)
+      .map(({ path }) => path)
+      .sort(),
+  ).toEqual([
+    "/repositories/1/git/blobs/blob1",
+    "/repositories/1/git/blobs/blob2",
+  ]);
+  expect(requests.map(({ authorization }) => authorization)).toEqual(
+    Array(6).fill("Bearer test-new-repository-token"),
   );
 });
 

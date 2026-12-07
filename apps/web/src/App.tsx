@@ -39,11 +39,7 @@ import {
   type RepositoryFullName,
   type Workspace,
 } from "./model";
-import {
-  GitHubClient,
-  GitHubRequestError,
-  RepositoryIdentityError,
-} from "./github";
+import { GitHubClient, GitHubRequestError } from "./github";
 import { loadWorkspaces, removeWorkspace, saveWorkspace } from "./storage";
 import AppearanceSelect from "./AppearanceSelect";
 import NoteEditor, { downloadText } from "./NoteEditor";
@@ -155,7 +151,6 @@ export default function App() {
   );
   const repositoryTokenInput = useRef<HTMLInputElement>(null);
   const repositoryAddressInput = useRef<HTMLInputElement>(null);
-  const resetAddAddressOnClose = useRef(false);
   const [user, setUser] = useState<GitHubUser | null>(null);
   const [repos, setRepos] = useState<Repository[]>([]);
   const [repoQuery, setRepoQuery] = useState("");
@@ -357,8 +352,6 @@ export default function App() {
     try {
       await action();
     } catch (cause) {
-      if (cause instanceof RepositoryIdentityError)
-        resetAddAddressOnClose.current = true;
       setError(
         cause instanceof Error
           ? cause
@@ -368,22 +361,22 @@ export default function App() {
       setBusy("");
     }
   }
+  function clearAddDraft() {
+    setAddress("");
+    setDiscoveredRepository(undefined);
+    setAddToken(undefined);
+  }
   function openModal(next: Modal) {
     setError("");
     setNewPath("");
-    setAddToken(undefined);
+    if (modal === "add") clearAddDraft();
     setModal(next);
   }
   function closeModal(dialog: HTMLDialogElement | null) {
     dialog?.close();
-    if (modal === "add" && resetAddAddressOnClose.current) {
-      setAddress("");
-      setDiscoveredRepository(undefined);
-      resetAddAddressOnClose.current = false;
-    }
+    if (modal === "add") clearAddDraft();
     setModal(null);
     setError("");
-    setAddToken(undefined);
   }
   async function addRepository() {
     if (disabled || !online || tokenDestinationChanged) return;
@@ -408,10 +401,7 @@ export default function App() {
       setWorkspaces((current) => [...current, next]);
       selectWorkspace(next.id);
       setModal(null);
-      setAddress("");
-      setDiscoveredRepository(undefined);
-      resetAddAddressOnClose.current = false;
-      setAddToken(undefined);
+      clearAddDraft();
     });
   }
   function createPath(event: FormEvent) {
@@ -988,8 +978,7 @@ export default function App() {
                       setToken("");
                       setUser(null);
                       setRepos([]);
-                      if (selectedRepositoryId !== undefined) setAddress("");
-                      setDiscoveredRepository(undefined);
+                      clearAddDraft();
                       setModal(null);
                     }}
                   >
