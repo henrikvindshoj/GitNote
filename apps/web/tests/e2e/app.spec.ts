@@ -14,7 +14,7 @@ async function mockGitHub(
     const method = request.method();
     if (
       privateRepository &&
-      path.startsWith("/repos/") &&
+      (path.startsWith("/repos/") || path.startsWith("/repositories/")) &&
       request.headers().authorization !== "Bearer test-token-not-real"
     )
       return route.fulfill({ status: 404, json: { message: "Not Found" } });
@@ -444,7 +444,10 @@ test("isolates repository tokens and applies changes on the next operation", asy
   }
   const dialog = page.getByRole("dialog");
   const tokenInput = page.getByLabel("Repository personal access token");
-  const settings = page.getByTitle("Repository settings", { exact: true });
+  const settings = page.getByRole("button", {
+    name: "Repository settings",
+    exact: true,
+  });
   const add = page.getByRole("button", { name: "Add repository", exact: true });
   const submitAdd = dialog.getByRole("button", {
     name: "Add repository",
@@ -466,10 +469,13 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await expect(page.getByText("Connected as writer.")).toBeVisible();
   await add.first().click();
   await page.getByRole("button", { name: "Load repositories" }).click();
-  await page.getByRole("button", { name: "writer/notes Private" }).click();
+  const discovered = page.getByRole("button", { name: "writer/notes Private" });
+  await discovered.click();
+  await expect(discovered).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByLabel("Repository address")).toHaveValue(
     "writer/notes",
   );
+  await expect(page.getByLabel("Repository address")).toBeFocused();
   expectCredentials(accountToken, 2);
 
   await expect(tokenInput).toHaveAttribute("type", "password");
@@ -748,7 +754,9 @@ test("keeps private notes and pending edits offline after repository tokens are 
     page.getByRole("button", { name: "GitHub account", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Changes 2" })).toBeVisible();
-  await page.getByTitle("Repository settings", { exact: true }).click();
+  await page
+    .getByRole("button", { name: "Repository settings", exact: true })
+    .click();
   await expect(
     page.getByRole("button", { name: "Set token", exact: true }),
   ).toBeVisible();
@@ -770,6 +778,7 @@ test.describe("compact repository header", () => {
 
   test("fits long names on one row and reveals them without native popovers", async ({
     page,
+    context,
   }) => {
     const name = "long-repository-name-".repeat(4) + "notes";
     const branch = "long-default-branch-".repeat(7) + "main";
@@ -823,7 +832,10 @@ test.describe("compact repository header", () => {
     });
     for (const [trigger, kind, value] of [
       [
-        header.getByRole("button", { name, exact: true }),
+        header.getByRole("button", {
+          name: "Repository settings",
+          exact: true,
+        }),
         "Repository settings",
         `writer/${name}`,
       ],
@@ -874,6 +886,12 @@ test.describe("compact repository header", () => {
     await expect(
       page.getByRole("dialog", { name: "Sync changes" }),
     ).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await context.setOffline(true);
+    await expect(sync).toBeDisabled();
+    await header.getByRole("button", { name: "Repository settings" }).tap();
+    await expect(page.getByRole("button", { name: "Set token" })).toBeVisible();
   });
 });
 

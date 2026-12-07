@@ -48,10 +48,7 @@ export class GitHubClient {
       ...(body ? { body: JSON.stringify(body) } : {}),
       cache: "no-store",
       // Fetch retains Authorization on same-origin redirects and strips it across origins.
-      redirect:
-        method === "GET" && (followRedirect || !this.token)
-          ? "follow"
-          : "error",
+      redirect: followRedirect ? "follow" : "error",
       signal: AbortSignal.timeout(60_000),
     }).catch(() => {
       throw new Error(
@@ -87,7 +84,7 @@ export class GitHubClient {
       throw new Error(
         "A different repository now uses this address. Reload the repository list and select the intended repository.",
       );
-    const path = repoPath(repository.full_name);
+    const path = `/repositories/${segment(String(repository.id))}`;
     const ref = await this.request<{ object: { sha: string } }>(
       `${path}/git/ref/heads/${segment(repository.default_branch)}`,
     );
@@ -178,7 +175,8 @@ export class GitHubClient {
       throw new Error(
         "A different repository now uses this address. Your edits are safe locally. Export them before adding a fresh copy.",
       );
-    const path = repoPath(repository.full_name);
+    // Keep Git operations bound to the verified ID if the name changes mid-sync.
+    const path = `/repositories/${segment(workspace.id)}`;
     const refPath = `${path}/git/refs/heads/${segment(workspace.branch)}`;
     const current = await this.request<{ object: { sha: string } }>(
       `${path}/git/ref/heads/${segment(workspace.branch)}`,

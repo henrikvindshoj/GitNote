@@ -143,6 +143,7 @@ export default function App() {
     () => new Map<string, string>(),
   );
   const repositoryTokenInput = useRef<HTMLInputElement>(null);
+  const repositoryAddressInput = useRef<HTMLInputElement>(null);
   const [user, setUser] = useState<GitHubUser | null>(null);
   const [repos, setRepos] = useState<Repository[]>([]);
   const [repoQuery, setRepoQuery] = useState("");
@@ -529,16 +530,18 @@ export default function App() {
           <header className="repository-bar">
             {sidebarToggle}
             <h1 className="repository-name">
-              <button
-                className="header-name"
-                title="Repository settings"
-                aria-haspopup="dialog"
-                disabled={disabled}
-                onClick={() => openModal("repository")}
-              >
-                <span>{workspace.fullName.split("/")[1]}</span>
-              </button>
+              {workspace.fullName.split("/")[1]}
             </h1>
+            <button
+              className="icon-button"
+              title="Repository settings"
+              aria-label="Repository settings"
+              aria-haspopup="dialog"
+              disabled={disabled}
+              onClick={() => openModal("repository")}
+            >
+              <Settings size={17} aria-hidden="true" />
+            </button>
             <div className="tabs">
               <button
                 className={pane === "notes" ? "selected" : ""}
@@ -1038,6 +1041,7 @@ export default function App() {
                 <label>
                   Repository address
                   <input
+                    ref={repositoryAddressInput}
                     autoFocus
                     required
                     placeholder="owner/repository or GitHub URL"
@@ -1113,6 +1117,7 @@ export default function App() {
                         .map((r) => (
                           <button
                             key={r.id}
+                            aria-pressed={discoveredId === r.id}
                             disabled={
                               !!busy ||
                               !online ||
@@ -1121,6 +1126,7 @@ export default function App() {
                             onClick={() => {
                               setAddress(r.full_name);
                               setDiscoveredRepository(r);
+                              repositoryAddressInput.current?.focus();
                             }}
                           >
                             <BookOpen size={17} />
@@ -1128,7 +1134,11 @@ export default function App() {
                               {r.full_name}
                               <small>{r.private ? "Private" : "Public"}</small>
                             </span>
-                            <Plus size={16} />
+                            {discoveredId === r.id ? (
+                              <Check size={16} aria-hidden="true" />
+                            ) : (
+                              <Plus size={16} aria-hidden="true" />
+                            )}
                           </button>
                         ))}
                     </div>

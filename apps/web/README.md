@@ -35,7 +35,7 @@ Use **Appearance** in the sidebar to choose **System**, **Light**, or **Dark**. 
 6. **Sync changes** creates one GitHub commit with all changed notes, the commit message, and author details you supply. Sync does not pull or merge.
 7. Download an individual Markdown file or export all local note paths, bodies, and folders as JSON. Removing a local copy requires confirmation and never deletes the GitHub repository.
 
-Select the repository name in the header to open **Repository settings** and set, replace, or clear its token, even offline. Clearing a repository token restores account fallback. A rejected token fails the operation with the credential you selected.
+Use **Repository settings** (the gear in the header) to set, replace, or clear its token, even offline. Clearing a repository token restores account fallback. A rejected token fails the operation with the credential you selected.
 
 Tokens are kept only in memory and must be entered again after a reload. Disconnecting clears the account token. Removing a local copy clears its repository token. Downloaded private notes remain locally until the copy or site data is removed.
 
