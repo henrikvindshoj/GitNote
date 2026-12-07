@@ -93,7 +93,7 @@ export class GitHubClient {
   async download(
     fullName: RepositoryFullName,
     expectedId?: number,
-    onRepositoryResolved?: (repository: Repository) => void,
+    onRepositoryResolved?: (repository: Repository) => void | Promise<void>,
   ): Promise<Workspace> {
     const repository =
       expectedId === undefined
@@ -101,7 +101,7 @@ export class GitHubClient {
         : await this.repositoryById(String(expectedId));
     if (expectedId !== undefined && repository.id !== expectedId)
       throw new RepositoryIdentityError();
-    onRepositoryResolved?.(repository);
+    await onRepositoryResolved?.(repository);
     const path = `/repositories/${segment(String(repository.id))}`;
     const ref = await this.request<{ object: { sha: string } }>(
       `${path}/git/ref/heads/${segment(repository.default_branch)}`,

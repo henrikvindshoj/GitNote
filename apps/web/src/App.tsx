@@ -166,10 +166,11 @@ export default function App() {
     () => new Map<string, string>(),
   );
   const repositoryTokenInput = useRef<HTMLInputElement>(null);
+  const [repositoryTokenError, setRepositoryTokenError] = useState(false);
   const repositoryAddressInput = useRef<HTMLInputElement>(null);
   const dialogError = useRef<HTMLDivElement>(null);
   const [user, setUser] = useState<GitHubUser | null>(null);
-  const [repos, setRepos] = useState<Repository[]>([]);
+  const [repos, setRepos] = useState<Repository[]>();
   const [repoQuery, setRepoQuery] = useState("");
   const [address, setAddress] = useState("");
   const [addRepositories, setAddRepositories] = useState(
@@ -196,6 +197,9 @@ export default function App() {
   const unsaved = useRef(false);
   const failedSaves = useRef(new Set<string>());
   const [hasLock, setHasLock] = useState(false);
+  const filteredRepos = repos?.filter((repository) =>
+    repository.full_name.toLowerCase().includes(repoQuery.toLowerCase()),
+  );
   useLayoutEffect(() => {
     const body = dialogError.current?.closest(".dialog-body");
     if (error && body) body.scrollTop = 0;
@@ -326,8 +330,16 @@ export default function App() {
           modal === "add" && (!!ambiguityMessage || tokenDestinationChanged)
         }
         aria-describedby={
-          modal === "add" ? "add-token-hint add-token-status" : undefined
+          modal === "add"
+            ? "add-token-hint add-token-status"
+            : repositoryTokenError
+              ? "repository-token-error"
+              : undefined
         }
+        aria-invalid={
+          (modal === "repository" && repositoryTokenError) || undefined
+        }
+        onChange={() => setRepositoryTokenError(false)}
         {...(modal === "add" && {
           value: addToken?.value ?? "",
           onChange: (event: ChangeEvent<HTMLInputElement>) => {
@@ -363,19 +375,40 @@ export default function App() {
     setQuery("");
     setPane("notes");
   }
-  function markReusedAddress(next: Workspace): [Workspace, Workspace[]] {
+  async function persistVerifiedRepository(repository: Repository) {
+    const id = String(repository.id);
+    const existing = workspaces.find((w) => w.id === id);
     const matchingCopies = workspaces.filter(
       (w) =>
-        w.id !== next.id &&
-        w.fullName.toLowerCase() === next.fullName.toLowerCase(),
+        w.id !== id &&
+        w.fullName.toLowerCase() === repository.full_name.toLowerCase(),
     );
-    if (!matchingCopies.length) return [next, []];
-    return [
-      { ...next, githubAddressReused: true },
-      matchingCopies
-        .filter((w) => !w.githubAddressReused)
-        .map((w) => ({ ...w, githubAddressReused: true })),
-    ];
+    const githubAddressReused =
+      matchingCopies.length > 0 || existing?.githubAddressReused === true;
+    const updates = matchingCopies
+      .filter((w) => !w.githubAddressReused || failedSaves.current.has(w.id))
+      .map((w) => ({ ...w, githubAddressReused: true }));
+    if (
+      existing &&
+      (existing.fullName !== repository.full_name ||
+        (existing.githubAddressReused === true) !== githubAddressReused ||
+        failedSaves.current.has(id))
+    )
+      updates.unshift({
+        ...existing,
+        fullName: repository.full_name,
+        githubAddressReused,
+      });
+    const [next, ...relatedCopies] = updates;
+    if (next) {
+      updateWorkspace(next, relatedCopies);
+      await writes.current;
+      if (failedSaves.current.has(next.id))
+        throw new Error(
+          "Could not save the verified repository address. Your edits remain on this device.",
+        );
+    }
+    return githubAddressReused;
   }
   function updateWorkspace(next: Workspace, markedCopies: Workspace[] = []) {
     setWorkspaces((current) =>
@@ -393,6 +426,7 @@ export default function App() {
       try {
         await saveWorkspace(next, markedCopies);
         failedSaves.current.delete(next.id);
+        for (const copy of markedCopies) failedSaves.current.delete(copy.id);
         if (version === revision.current) {
           unsaved.current = failedSaves.current.size > 0;
           setSaveStatus(
@@ -403,6 +437,7 @@ export default function App() {
         }
       } catch {
         failedSaves.current.add(next.id);
+        for (const copy of markedCopies) failedSaves.current.add(copy.id);
         setSaveStatus("Not saved — export your notes");
         setError(
           "Could not save to browser storage. Your edits remain on screen. Download or export them before closing this tab.",
@@ -453,6 +488,7 @@ export default function App() {
   function openModal(next: Modal) {
     setError("");
     setNewPath("");
+    setRepositoryTokenError(false);
     if (modal === "add") clearAddDraft();
     setModal(next);
   }
@@ -468,27 +504,24 @@ export default function App() {
     const override = addToken?.value.trim() ?? "";
     await run("Downloading repository…", async () => {
       if (!fullName) throw addressError;
+      let githubAddressReused = false;
       const downloaded = await new GitHubClient(override || token).download(
         fullName,
         expectedRepositoryId,
-        (repository) => {
+        async (repository) => {
           rememberAddRepository(fullName, repository);
           if (addToken && addToken.repositoryId === undefined)
             setAddToken({ ...addToken, repositoryId: repository.id });
+          githubAddressReused = await persistVerifiedRepository(repository);
           if (workspaces.some((w) => w.id === String(repository.id)))
             throw new Error("This repository is already on this device.");
         },
       );
-      const [next, markedCopies] = markReusedAddress(downloaded);
+      const next = { ...downloaded, githubAddressReused };
       await writes.current;
-      await saveWorkspace(next, markedCopies);
+      await saveWorkspace(next);
       if (override) setRepositoryToken(next.id, override);
-      setWorkspaces((current) => [
-        ...current.map(
-          (w) => markedCopies.find((copy) => copy.id === w.id) ?? w,
-        ),
-        next,
-      ]);
+      setWorkspaces((current) => [...current, next]);
       selectWorkspace(next.id);
       setModal(null);
       clearAddDraft();
@@ -1068,7 +1101,8 @@ export default function App() {
                     onClick={() => {
                       setToken("");
                       setUser(null);
-                      setRepos([]);
+                      setRepos(undefined);
+                      setRepoQuery("");
                       clearAddDraft();
                       setModal(null);
                     }}
@@ -1237,55 +1271,56 @@ export default function App() {
                       value={repoQuery}
                       onChange={(e) => setRepoQuery(e.target.value)}
                     />
+                    <div role="status" className="muted">
+                      {repos?.length === 0
+                        ? "No repositories are available to this account token."
+                        : filteredRepos?.length === 0
+                          ? "No repositories match your filter."
+                          : undefined}
+                    </div>
                     <div className="remote-list">
-                      {repos
-                        .filter((r) =>
-                          r.full_name
-                            .toLowerCase()
-                            .includes(repoQuery.toLowerCase()),
-                        )
-                        .map((r) => (
-                          <button
-                            key={r.id}
-                            aria-pressed={expectedRepositoryId === r.id}
-                            disabled={
-                              !!busy ||
-                              !online ||
-                              workspaces.some((w) => w.id === String(r.id))
+                      {filteredRepos?.map((r) => (
+                        <button
+                          key={r.id}
+                          aria-pressed={expectedRepositoryId === r.id}
+                          disabled={
+                            !!busy ||
+                            !online ||
+                            workspaces.some((w) => w.id === String(r.id))
+                          }
+                          onClick={() => {
+                            setAddress(r.full_name);
+                            setDiscoverySelection(r.id);
+                            rememberAddRepository(r.full_name, r);
+                            if (
+                              addToken?.address.toLowerCase() ===
+                                r.full_name.toLowerCase() &&
+                              addToken.repositoryId === undefined
+                            ) {
+                              setAddToken({
+                                ...addToken,
+                                repositoryId: r.id,
+                              });
                             }
-                            onClick={() => {
-                              setAddress(r.full_name);
-                              setDiscoverySelection(r.id);
-                              rememberAddRepository(r.full_name, r);
-                              if (
-                                addToken?.address.toLowerCase() ===
-                                  r.full_name.toLowerCase() &&
-                                addToken.repositoryId === undefined
-                              ) {
-                                setAddToken({
-                                  ...addToken,
-                                  repositoryId: r.id,
-                                });
-                              }
-                              repositoryAddressInput.current?.focus();
-                            }}
-                          >
-                            <BookOpen size={17} />
-                            <span>
-                              {r.full_name}
-                              <small>
-                                {r.private ? "Private" : "Public"}
-                                {(addRepositories.get(r.full_name.toLowerCase())
-                                  ?.ids.length ?? 0) > 1 && ` · ID ${r.id}`}
-                              </small>
-                            </span>
-                            {expectedRepositoryId === r.id ? (
-                              <Check size={16} aria-hidden="true" />
-                            ) : (
-                              <Plus size={16} aria-hidden="true" />
-                            )}
-                          </button>
-                        ))}
+                            repositoryAddressInput.current?.focus();
+                          }}
+                        >
+                          <BookOpen size={17} />
+                          <span>
+                            {r.full_name}
+                            <small>
+                              {r.private ? "Private" : "Public"}
+                              {(addRepositories.get(r.full_name.toLowerCase())
+                                ?.ids.length ?? 0) > 1 && ` · ID ${r.id}`}
+                            </small>
+                          </span>
+                          {expectedRepositoryId === r.id ? (
+                            <Check size={16} aria-hidden="true" />
+                          ) : (
+                            <Plus size={16} aria-hidden="true" />
+                          )}
+                        </button>
+                      ))}
                     </div>
                   </>
                 ) : (
@@ -1306,7 +1341,11 @@ export default function App() {
               onSubmit={(event) => {
                 event.preventDefault();
                 const override = repositoryTokenInput.current?.value.trim();
-                if (!override) return;
+                if (!override) {
+                  setRepositoryTokenError(true);
+                  repositoryTokenInput.current?.focus();
+                  return;
+                }
                 setRepositoryToken(workspace.id, override);
                 closeModal(event.currentTarget.closest("dialog"));
               }}
@@ -1318,6 +1357,15 @@ export default function App() {
                   : "This repository uses the account token when one is connected."}
               </p>
               {repositoryTokenField}
+              {repositoryTokenError && (
+                <p
+                  id="repository-token-error"
+                  className="alert error"
+                  role="alert"
+                >
+                  Enter a repository token.
+                </p>
+              )}
               <p className="muted">
                 Changes apply to the next sync. The token is cleared when the
                 page closes or reloads.
@@ -1385,29 +1433,16 @@ export default function App() {
                     throw new Error(
                       "Save or export your local edits before syncing.",
                     );
-                  let githubAddressReused = workspace.githubAddressReused;
+                  let githubAddressReused =
+                    workspace.githubAddressReused === true;
                   const next = await new GitHubClient(syncToken).sync(
                     workspace,
                     message,
                     author,
                     email,
                     async (repository) => {
-                      const [resolved, markedCopies] = markReusedAddress({
-                        ...workspace,
-                        fullName: repository.full_name,
-                      });
-                      if (
-                        !markedCopies.length &&
-                        resolved.githubAddressReused === githubAddressReused
-                      )
-                        return;
-                      githubAddressReused = resolved.githubAddressReused;
-                      updateWorkspace(resolved, markedCopies);
-                      await writes.current;
-                      if (unsaved.current)
-                        throw new Error(
-                          "Could not save the verified repository address. Your edits remain on this device.",
-                        );
+                      githubAddressReused =
+                        await persistVerifiedRepository(repository);
                     },
                   );
                   updateWorkspace({ ...next, githubAddressReused });

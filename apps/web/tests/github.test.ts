@@ -286,14 +286,17 @@ describe("GitHub integration", () => {
     );
     expect(onResolved).not.toHaveBeenCalled();
   });
-  it("reports the resolved repository before starting a download that can fail", async () => {
+  it("awaits the resolved repository callback before starting Git content reads", async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(
         Response.json({ ...repository, default_branch: "main" }),
       )
       .mockResolvedValueOnce(Response.json({}, { status: 404 }));
-    const onResolved = vi.fn(() => expect(fetch).toHaveBeenCalledTimes(1));
+    const onResolved = vi.fn(async () => {
+      await Promise.resolve();
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
     await expect(
       new GitHubClient("token", fetch).download(
         repositoryAddress(repository.full_name),
