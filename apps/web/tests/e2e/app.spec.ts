@@ -139,6 +139,7 @@ test("the desktop header controls fit beside a long repository name at 761 pixel
 test("the desktop sidebar is keyboard accessible and yields space to the open note", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
   await mockGitHub(page);
   await page.goto("/");
   const toggle = page.getByRole("button", { name: /^(Hide|Show) sidebar$/ });
@@ -173,20 +174,27 @@ test("the desktop sidebar is keyboard accessible and yields space to the open no
 
   await downloadRepository(page);
   await page.getByRole("button", { name: /README.md/ }).click();
-  const editorPane = page.locator(".editor-pane");
-  const originalWidth = (await editorPane.boundingBox())!.width;
+  const documentScroll = page.locator(".document-scroll");
+  const editor = page.getByRole("textbox", { name: "Note content" });
+  const originalWidth = await documentScroll.evaluate((el) => el.clientWidth);
+  expect(originalWidth).toBeGreaterThan(820);
+  await expect(editor).toHaveJSProperty("offsetWidth", originalWidth);
+  await expect(editor).toHaveCSS("padding-left", "60px");
   await toggle.click();
-  expect((await editorPane.boundingBox())!.width).toBeGreaterThan(
-    originalWidth,
-  );
+  const expandedWidth = await documentScroll.evaluate((el) => el.clientWidth);
+  expect(expandedWidth).toBeGreaterThan(originalWidth);
+  await expect(editor).toHaveJSProperty("offsetWidth", expandedWidth);
   await toggle.click();
-  expect((await editorPane.boundingBox())!.width).toBe(originalWidth);
+  await expect(editor).toHaveJSProperty("offsetWidth", originalWidth);
   await expect(
     sidebar.getByRole("button", { name: /notes writer/ }),
   ).toHaveClass(/active/);
   await expect(page.getByText("No uncommitted changes")).toBeVisible();
   await page.getByRole("button", { name: "Source", exact: true }).click();
-  await expect(page.getByLabel("Markdown source")).toHaveValue(
+  const source = page.getByLabel("Markdown source");
+  await expect(source).toBeEditable();
+  await expect(source).toHaveJSProperty("offsetWidth", originalWidth);
+  await expect(source).toHaveValue(
     "# A place for ideas\n\nStart writing here.\n",
   );
 
@@ -213,6 +221,48 @@ test("the desktop sidebar is keyboard accessible and yields space to the open no
   await expect(toggle).toHaveAccessibleName("Hide sidebar");
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await expect(sidebar).toBeVisible();
+});
+
+test("Write wraps long text and fenced code in narrow panes", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  const source = page.getByLabel("Markdown source");
+  const text = "longtext".repeat(80);
+  const code = "longcode".repeat(80);
+  const markdown = `${text}\n\n\`\`\`\n${code}\n\`\`\`\n`;
+  await source.fill(markdown);
+  await page.getByRole("button", { name: "Write", exact: true }).click();
+  const editor = page.getByRole("textbox", { name: "Note content" });
+
+  for (const [width, padding] of [
+    [761, "30px"],
+    [320, "24px"],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(editor).toBeEditable();
+    await expect(editor).toHaveCSS("padding-left", padding);
+    await expect(editor.locator("p")).toHaveText(text);
+    await expect(editor.locator("pre")).toHaveText(code);
+    for (const area of [
+      editor,
+      page.locator(".document-scroll"),
+      page.locator("html"),
+    ]) {
+      expect(await area.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(
+        0,
+      );
+    }
+    await expect(
+      page.getByText("Uncommitted changes", { exact: true }),
+    ).toBeVisible();
+  }
+
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(source).toHaveValue(markdown);
 });
 
 test("restores the empty view sidebar after restarting the browser with the same profile", async ({
@@ -456,8 +506,11 @@ test("restores the sidebar and private note edits offline while signed out", asy
     "Offline idea.md",
   );
   await page.getByRole("button", { name: /README.md/ }).click();
-  await page.getByRole("button", { name: "Source", exact: true }).click();
-  await page.getByLabel("Markdown source").fill("# Written offline");
+  const editor = page.getByRole("textbox", { name: "Note content" });
+  await expect(editor).toContainText("Start writing here.");
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText(" Written offline.");
   await page.getByRole("button", { name: "Hide sidebar" }).click();
   await expect(page.getByText("Saved on this device")).toBeVisible();
   await page.reload();
@@ -472,9 +525,10 @@ test("restores the sidebar and private note edits offline while signed out", asy
   await expect(root).toHaveCSS("background-color", "rgb(250, 250, 249)");
   await expect(page.getByLabel("Appearance")).toHaveValue("light");
   await page.getByRole("button", { name: /README.md/ }).click();
+  await expect(editor).toContainText("Written offline.");
   await expect(
-    page.getByRole("textbox", { name: "Note content" }),
-  ).toContainText("Written offline");
+    page.getByText("Uncommitted changes", { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: /^Sync changes/ }),
   ).toBeDisabled();
