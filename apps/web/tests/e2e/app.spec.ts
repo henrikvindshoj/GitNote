@@ -424,6 +424,7 @@ test("isolates repository tokens and applies changes on the next operation", asy
   const accountToken = "test-token-not-real";
   const repositoryToken = "test-repository-token";
   const replacementToken = "test-replacement-token";
+  const otherToken = "test-other-repository-token";
   const credentials: (string | undefined)[] = [];
   let rejectBlob = true;
   let rejectSync = true;
@@ -490,6 +491,9 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await submitAdd.click();
   await expect(settings).toHaveText("other");
   expectCredentials(accountToken, 6);
+  await settings.click();
+  await tokenInput.fill(otherToken);
+  await dialog.getByRole("button", { name: "Set token", exact: true }).click();
 
   await page.getByRole("button", { name: "notes writer", exact: true }).click();
   await page.getByRole("button", { name: /README.md/ }).click();
@@ -538,6 +542,16 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await page.getByRole("button", { name: "Remove local copy" }).click();
   await dialog.getByRole("button", { name: "Remove local copy" }).click();
   await expect(settings).toHaveText("other");
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await page
+    .getByLabel("Markdown source")
+    .fill("# Edit in the other repository");
+  await sync.click();
+  await commit.click();
+  await expect(page.getByText("Synced 1 note to GitHub.")).toBeVisible();
+  expectCredentials(otherToken, 4);
+
   await add.first().click();
   await page.getByLabel("Repository address").fill("writer/notes");
   await submitAdd.click();
