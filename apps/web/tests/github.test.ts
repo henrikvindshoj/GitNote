@@ -32,10 +32,10 @@ function renamedMetadata(fullName: string) {
     redirected: { value: true },
     url: { value: "https://api.github.com/repositories/1" },
   });
+  const redirect = new Response(null, { status: 301 });
+  Object.defineProperty(redirect, "type", { value: "opaqueredirect" });
   return async (_url: RequestInfo | URL, request?: RequestInit) =>
-    request?.redirect === "follow"
-      ? response
-      : new Response(null, { status: 301 });
+    request?.redirect === "follow" ? response : redirect;
 }
 describe("GitHub integration", () => {
   it("commits all changes over the base tree, then updates the branch without force", async () => {
@@ -210,6 +210,24 @@ describe("GitHub integration", () => {
     ).rejects.toThrow("422");
     expect(workspace.head).toBe("old");
     expect(workspace.notes[0].base).toBe("# Hello");
+  });
+  it("rejects a repository redirect without resolving an unpinned address", async () => {
+    const fetch = transport([]).mockImplementationOnce(
+      renamedMetadata("writer/new-notes"),
+    );
+    const onResolved = vi.fn();
+    await expect(
+      new GitHubClient("token", fetch).download(
+        repositoryAddress("writer/old-notes"),
+        undefined,
+        onResolved,
+      ),
+    ).rejects.toThrow("Confirm the repository’s current address on GitHub");
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://api.github.com/repos/writer/old-notes",
+      expect.objectContaining({ redirect: "manual" }),
+    );
+    expect(onResolved).not.toHaveBeenCalled();
   });
   it("follows a renamed repository's metadata redirect and downloads by ID with the selected token", async () => {
     const fetch = transport([

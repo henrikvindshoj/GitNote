@@ -34,7 +34,7 @@ export class GitHubClient {
     path: string,
     method = "GET",
     body?: unknown,
-    followRedirect = false,
+    redirect: RequestRedirect = "error",
   ): Promise<T> {
     const response = await this.transport(`${API}${path}`, {
       method,
@@ -47,13 +47,17 @@ export class GitHubClient {
       ...(body ? { body: JSON.stringify(body) } : {}),
       cache: "no-store",
       // Fetch retains Authorization on same-origin redirects and strips it across origins.
-      redirect: followRedirect ? "follow" : "error",
+      redirect,
       signal: AbortSignal.timeout(60_000),
     }).catch(() => {
       throw new Error(
         "Could not complete the GitHub request. Check your connection, repository address, and token.",
       );
     });
+    if (response.type === "opaqueredirect")
+      throw new Error(
+        "GitHub redirected this repository address. Confirm the repository’s current address on GitHub, then enter it in Add a repository.",
+      );
     if (response.redirected && new URL(response.url).origin !== API)
       throw new Error("GitHub redirected the request outside its API.");
     if (!response.ok) throw new GitHubRequestError(response.status);
@@ -74,16 +78,25 @@ export class GitHubClient {
       if (batch.length < 100) return repositories;
     }
   }
-  private repository(fullName: RepositoryFullName) {
+  private repository(fullName: RepositoryFullName, hasExpectedId: boolean) {
     const path = `/repos/${fullName.split("/").map(segment).join("/")}`;
-    return this.request<Repository>(path, "GET", undefined, true);
+    // Let an unpinned address report a redirect without requesting its destination.
+    return this.request<Repository>(
+      path,
+      "GET",
+      undefined,
+      hasExpectedId ? "follow" : "manual",
+    );
   }
   async download(
     fullName: RepositoryFullName,
     expectedId?: number,
     onRepositoryResolved?: (id: number) => void,
   ): Promise<Workspace> {
-    const repository = await this.repository(fullName);
+    const repository = await this.repository(
+      fullName,
+      expectedId !== undefined,
+    );
     if (expectedId !== undefined && repository.id !== expectedId)
       throw new Error(
         "A different repository now uses this address. Close and reopen Add a repository. Enter the intended repository’s current address or select it from a refreshed list, then enter its token if needed.",
@@ -177,6 +190,7 @@ export class GitHubClient {
     if (!changed.length) return workspace;
     const repository = await this.repository(
       validateRepositoryFullName(workspace.fullName),
+      true,
     );
     if (String(repository.id) !== workspace.id)
       throw new Error(

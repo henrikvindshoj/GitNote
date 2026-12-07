@@ -557,6 +557,7 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await settings.click();
   await tokenInput.fill(otherToken);
   await dialog.getByRole("button", { name: "Set token", exact: true }).click();
+  await expect(settings).toBeFocused();
 
   await page.getByRole("button", { name: "notes writer", exact: true }).click();
   await page.getByRole("button", { name: /README.md/ }).click();
@@ -575,6 +576,7 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await expect(dialog).toHaveAccessibleName("Repository settings");
   await expect(tokenInput).toHaveValue("");
   await page.getByRole("button", { name: "Clear token" }).click();
+  await expect(sync).toBeFocused();
   await expect(page.getByLabel("Markdown source")).toHaveValue(
     "# Pending repository edit",
   );
@@ -596,6 +598,7 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await settings.click();
   await tokenInput.fill(replacementToken);
   await page.getByRole("button", { name: "Replace token" }).click();
+  await expect(settings).toBeFocused();
   expect(credentials).toEqual([]);
   await page.getByRole("button", { name: "GitHub account: writer" }).click();
   await page.getByRole("button", { name: "Disconnect GitHub" }).click();
@@ -742,6 +745,44 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   await expect(page.getByRole("heading", { name: "notes.git" })).toBeVisible();
   expect(requests[1]).toEqual(expectedMetadataRequest);
   expect(requests[2]?.path).toBe("/repositories/1/git/ref/heads/main");
+});
+
+test("stops a manual download at a repository redirect and saves no copy", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const metadataUrl = "https://api.github.com/repos/writer/old-notes";
+  const destination = new URL("/repositories/2", page.url()).href;
+  const destinations: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.url().startsWith("https://api.github.com/") ||
+      request.url() === destination
+    )
+      destinations.push(request.url());
+  });
+  await page.route(destination, (route) => route.abort());
+  await page.route(metadataUrl, (route) =>
+    route.fulfill({ status: 301, headers: { location: destination } }),
+  );
+  const addFirst = page.getByRole("button", {
+    name: "Add your first repository",
+  });
+  await addFirst.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Repository address").fill("writer/old-notes");
+  await dialog
+    .getByLabel("Repository personal access token")
+    .fill("test-repository-token");
+  await dialog
+    .getByRole("button", { name: "Add repository", exact: true })
+    .click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Confirm the repository’s current address on GitHub",
+  );
+  expect(destinations).toEqual([metadataUrl]);
+  await page.reload();
+  await expect(addFirst).toBeVisible();
 });
 
 test("binds a manually entered token to the first repository ID across download retries", async ({

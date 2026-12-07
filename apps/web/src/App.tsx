@@ -70,7 +70,14 @@ function BranchName({ name }: { name: string }) {
         <span>{name}</span>
       </button>
       {open && (
-        <Dialog title="Branch" close={() => setOpen(false)} busy={false}>
+        <Dialog
+          title="Branch"
+          close={(dialog) => {
+            dialog?.close();
+            setOpen(false);
+          }}
+          busy={false}
+        >
           <p className="header-name-value">{name}</p>
         </Dialog>
       )}
@@ -86,7 +93,7 @@ function Dialog({
 }: {
   title: string;
   children: ReactNode;
-  close: () => void;
+  close: (dialog: HTMLDialogElement | null) => void;
   busy: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -95,8 +102,7 @@ function Dialog({
     ref.current?.showModal();
   }, []);
   function dismiss() {
-    ref.current?.close();
-    close();
+    close(ref.current);
   }
   return (
     <dialog
@@ -366,6 +372,12 @@ export default function App() {
     setNewPath("");
     setAddToken(undefined);
     setModal(next);
+  }
+  function closeModal(dialog: HTMLDialogElement | null) {
+    dialog?.close();
+    setModal(null);
+    setError("");
+    setAddToken(undefined);
   }
   async function addRepository() {
     if (disabled || !online || tokenDestinationChanged) return;
@@ -928,11 +940,7 @@ export default function App() {
             }[modal]
           }
           busy={!!busy}
-          close={() => {
-            setModal(null);
-            setError("");
-            setAddToken(undefined);
-          }}
+          close={closeModal}
         >
           <div role="status" className={busy ? "busy" : undefined}>
             {busy && (
@@ -1191,7 +1199,7 @@ export default function App() {
                 const override = repositoryTokenInput.current?.value.trim();
                 if (!override) return;
                 setRepositoryToken(workspace.id, override);
-                setModal(null);
+                closeModal(event.currentTarget.closest("dialog"));
               }}
             >
               <p className="header-name-value">{workspace.fullName}</p>
@@ -1210,9 +1218,9 @@ export default function App() {
                   <button
                     type="button"
                     className="secondary"
-                    onClick={() => {
+                    onClick={(event) => {
                       setRepositoryToken(workspace.id, "");
-                      setModal(null);
+                      closeModal(event.currentTarget.closest("dialog"));
                     }}
                   >
                     Clear token
