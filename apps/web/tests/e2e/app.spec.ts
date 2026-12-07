@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 
 async function mockGitHub(
@@ -606,6 +607,11 @@ test("keeps private notes and pending edits offline after repository tokens are 
   expect(persisted).toContain("Synced without an account");
   expect(persisted).not.toContain("test-token-not-real");
   expect(persisted).not.toContain("api.github.com");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export local notes" }).click();
+  const exported = await readFile(await (await download).path(), "utf8");
+  expect(exported).toContain("Synced without an account");
+  expect(exported).not.toContain("test-token-not-real");
   await page.reload();
   await expect(page.getByRole("button", { name: /README.md/ })).toBeVisible();
   await page.emulateMedia({ colorScheme: "dark" });

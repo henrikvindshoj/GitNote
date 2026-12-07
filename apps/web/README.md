@@ -47,7 +47,7 @@ When creating a [fine-grained personal access token](https://github.com/settings
 2. Under **Permissions → Repositories**, click **Add permissions**, search for **Contents**, and add it. Set its access to **Read and write** to download and sync notes.
 3. Leave **Metadata** at **Read-only**. GitHub includes this permission automatically.
 4. No **Account** permissions are needed.
-5. Click **Generate token**, then paste the token into GitNote’s **GitHub account** dialog and click **Connect account**.
+5. Click **Generate token**. For a single repository, paste it into the repository token field in **Add repository** or **Repository settings**. For discovery and account fallback, use **GitHub account** and click **Connect account**.
 
 If you only want to download and read repositories, **Contents: Read-only** is sufficient. Sync requires **Read and write**.
 
