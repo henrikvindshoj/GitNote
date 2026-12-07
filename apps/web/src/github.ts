@@ -86,7 +86,7 @@ export class GitHubClient {
     const repository = await this.repository(fullName);
     if (expectedId !== undefined && repository.id !== expectedId)
       throw new Error(
-        "A different repository now uses this address. Reload the repository list and select the intended repository.",
+        "A different repository now uses this address. Close and reopen Add a repository. Enter the intended repository’s current address or select it from a refreshed list, then enter its token if needed.",
       );
     onRepositoryResolved?.(repository.id);
     const path = `/repositories/${segment(String(repository.id))}`;

@@ -799,14 +799,26 @@ test("binds a manually entered token to the first repository ID across download 
   await expect(alert).toContainText(
     "A different repository now uses this address",
   );
+  await expect(alert).toContainText("Close and reopen Add a repository");
   expect(requests).toEqual([metadataPath]);
   await expect(page.locator(".workspace-list .workspace")).toHaveCount(0);
 
-  metadataId = 1;
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await add.click();
+  await dialog
+    .getByLabel("Repository address")
+    .fill("https://github.com/writer/notes.git");
+  const tokenField = dialog.getByLabel("Repository personal access token");
+  await expect(tokenField).toHaveValue("");
+  await tokenField.fill("test-token-not-real");
   await submit.click();
   await expect(
     page.getByRole("heading", { name: "notes", exact: true }),
   ).toBeVisible();
+  expect(requests.slice(1, 3)).toEqual([
+    metadataPath,
+    "/repositories/2/git/ref/heads/main",
+  ]);
 });
 
 test("keeps Add repository and its token draft open during a rejected download", async ({

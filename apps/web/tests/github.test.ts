@@ -241,7 +241,9 @@ describe("GitHub integration", () => {
         1,
         onResolved,
       ),
-    ).rejects.toThrow("A different repository now uses this address");
+    ).rejects.toThrow(
+      /Close and reopen Add a repository.*current address.*token/,
+    );
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(onResolved).not.toHaveBeenCalled();
   });
