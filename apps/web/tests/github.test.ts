@@ -234,13 +234,33 @@ describe("GitHub integration", () => {
   });
   it("rejects a reused repository address before reading any Git content", async () => {
     const fetch = transport([{ ...repository, id: 2 }]);
+    const onResolved = vi.fn();
     await expect(
       new GitHubClient("token", fetch).download(
         repositoryAddress(repository.full_name),
         1,
+        onResolved,
       ),
     ).rejects.toThrow("A different repository now uses this address");
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(onResolved).not.toHaveBeenCalled();
+  });
+  it("reports the resolved repository ID before starting a download that can fail", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        Response.json({ ...repository, default_branch: "main" }),
+      )
+      .mockResolvedValueOnce(Response.json({}, { status: 404 }));
+    const onResolved = vi.fn(() => expect(fetch).toHaveBeenCalledTimes(1));
+    await expect(
+      new GitHubClient("token", fetch).download(
+        repositoryAddress(repository.full_name),
+        undefined,
+        onResolved,
+      ),
+    ).rejects.toThrow("GitHub 404");
+    expect(onResolved).toHaveBeenCalledExactlyOnceWith(repository.id);
   });
   it("uses the parsed repository name exactly for authenticated downloads", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () =>

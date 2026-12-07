@@ -684,7 +684,7 @@ test("rejects a stale discovery selection before downloading repository contents
 
 test("preserves a discovered repository's exact name and ID for its token", async ({
   page,
-}) => {
+}, testInfo) => {
   const repository = "writer/notes.git";
   const token = "test-token-not-real";
   await mockGitHub(page, true, repository);
@@ -716,9 +716,12 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   await page.getByRole("button", { name: "Load repositories" }).click();
   const result = page.getByRole("button", { name: `${repository} Private` });
   await result.click();
-  await expect(result).toHaveAttribute("aria-pressed", "true");
-  await page.getByLabel("Repository personal access token").fill(token);
   const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await page.getByRole("button", { name: "Add your first repository" }).click();
+  await expect(dialog.getByLabel("Repository address")).toHaveValue(repository);
+  await expect(result).toHaveAttribute("aria-pressed", "true");
+  await dialog.getByLabel("Repository personal access token").fill(token);
   const submit = dialog.getByRole("button", {
     name: "Add repository",
     exact: true,
@@ -727,6 +730,7 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   await expect(dialog.getByRole("alert")).toContainText(
     "A different repository now uses this address",
   );
+  await page.screenshot({ path: testInfo.outputPath("add-repository.png") });
   const expectedMetadataRequest = {
     path: metadataPath,
     authorization: `Bearer ${token}`,
@@ -738,6 +742,71 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   await expect(page.getByRole("heading", { name: "notes.git" })).toBeVisible();
   expect(requests[1]).toEqual(expectedMetadataRequest);
   expect(requests[2]?.path).toBe("/repositories/1/git/ref/heads/main");
+});
+
+test("binds a manually entered token to the first repository ID across download retries", async ({
+  page,
+}) => {
+  await mockGitHub(page, true);
+  let metadataId = 1;
+  let failBlob = true;
+  const requests: string[] = [];
+  const metadataPath = "/repos/writer/notes";
+  await page.route(
+    /https:\/\/api\.github\.com\/(repos|repositories)\//,
+    async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      requests.push(path);
+      if (path === metadataPath)
+        return route.fulfill({
+          json: {
+            id: metadataId,
+            full_name: "writer/notes",
+            default_branch: "main",
+          },
+        });
+      if (failBlob && path === "/repositories/1/git/blobs/blob1")
+        return route.fulfill({ status: 404, json: {} });
+      await route.fallback();
+    },
+  );
+
+  await page.goto("/");
+  const add = page.getByRole("button", { name: "Add your first repository" });
+  await add.click();
+  const dialog = page.getByRole("dialog");
+  const submit = dialog.getByRole("button", {
+    name: "Add repository",
+    exact: true,
+  });
+  await dialog.getByLabel("Repository address").fill("writer/notes");
+  await dialog
+    .getByLabel("Repository personal access token")
+    .fill("test-token-not-real");
+  await submit.click();
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("GitHub 404");
+  expect(requests).toContain("/repositories/1/git/blobs/blob1");
+  await expect
+    .poll(() => requests)
+    .toContain("/repositories/1/git/blobs/blob2");
+  await expect(page.locator(".workspace-list .workspace")).toHaveCount(0);
+
+  requests.length = 0;
+  metadataId = 2;
+  failBlob = false;
+  await submit.click();
+  await expect(alert).toContainText(
+    "A different repository now uses this address",
+  );
+  expect(requests).toEqual([metadataPath]);
+  await expect(page.locator(".workspace-list .workspace")).toHaveCount(0);
+
+  metadataId = 1;
+  await submit.click();
+  await expect(
+    page.getByRole("heading", { name: "notes", exact: true }),
+  ).toBeVisible();
 });
 
 test("keeps Add repository and its token draft open during a rejected download", async ({
@@ -1058,6 +1127,13 @@ test("mobile navigation and removal confirmation work without horizontal overflo
   ).toBe(true);
   await page.getByRole("button", { name: "Back to notes" }).click();
   await expect(page.getByLabel("Search this folder")).toBeVisible();
+  await page.getByRole("button", { name: "Repository settings" }).click();
+  const settings = page.getByRole("dialog", { name: "Repository settings" });
+  await expect(settings).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("mobile-repository-settings.png"),
+  });
+  await settings.getByRole("button", { name: "Close dialog" }).click();
   await expect(page.getByText("Make room for a thought.")).toHaveCount(0);
   const emptyEditor = page.locator(".no-note");
   await expect(

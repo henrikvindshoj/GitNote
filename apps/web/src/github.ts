@@ -81,12 +81,14 @@ export class GitHubClient {
   async download(
     fullName: RepositoryFullName,
     expectedId?: number,
+    onRepositoryResolved?: (id: number) => void,
   ): Promise<Workspace> {
     const repository = await this.repository(fullName);
     if (expectedId !== undefined && repository.id !== expectedId)
       throw new Error(
         "A different repository now uses this address. Reload the repository list and select the intended repository.",
       );
+    onRepositoryResolved?.(repository.id);
     const path = `/repositories/${segment(String(repository.id))}`;
     const ref = await this.request<{ object: { sha: string } }>(
       `${path}/git/ref/heads/${segment(repository.default_branch)}`,

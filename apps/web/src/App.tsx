@@ -365,7 +365,6 @@ export default function App() {
     setError("");
     setNewPath("");
     setAddToken(undefined);
-    if (next === "add") setDiscoveredRepository(undefined);
     setModal(next);
   }
   async function addRepository() {
@@ -380,6 +379,9 @@ export default function App() {
       const next = await new GitHubClient(override || token).download(
         fullName,
         discoveredId,
+        override && addToken && discoveredId === undefined
+          ? (repositoryId) => setAddToken({ ...addToken, repositoryId })
+          : undefined,
       );
       if (workspaces.some((w) => w.id === next.id))
         throw new Error("This repository is already on this device.");
@@ -389,6 +391,7 @@ export default function App() {
       selectWorkspace(next.id);
       setModal(null);
       setAddress("");
+      setDiscoveredRepository(undefined);
       setAddToken(undefined);
     });
   }
