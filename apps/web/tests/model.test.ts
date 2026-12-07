@@ -28,6 +28,7 @@ describe("repository addresses and paths", () => {
       "writer/notes",
     );
     expect(repositoryAddress("writer/notes")).toBe("writer/notes");
+    expect(repositoryAddress("writer/notes.git")).toBe("writer/notes.git");
   });
   it("preserves an exact known name and rejects ambiguity in a clone URL", () => {
     expect(repositoryAddress(" writer/notes.git ", "Writer/Notes.git")).toBe(

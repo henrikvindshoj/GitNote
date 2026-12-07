@@ -1036,7 +1036,7 @@ dialog::backdrop {
 dialog:has(.discovery) {
   scroll-padding-top: 56px;
 }
-dialog:has(.discovery) > .dialog-heading {
+dialog:has(.discovery) > .dialog-header {
   position: sticky;
   top: 0;
   z-index: 1;

@@ -637,6 +637,122 @@ test("isolates repository tokens and applies changes on the next operation", asy
   ).toBeVisible();
 });
 
+test("downloads the exact plain .git repository name with a signed-out override", async ({
+  page,
+}) => {
+  const repository = "writer/notes.git";
+  const token = "test-token-not-real";
+  const requests: { path: string; authorization?: string }[] = [];
+  await mockGitHub(page, true, repository);
+  await page.route("https://api.github.com/**", async (route) => {
+    const request = route.request();
+    requests.push({
+      path: new URL(request.url()).pathname,
+      authorization: request.headers().authorization,
+    });
+    await route.fallback();
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Add your first repository" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Repository address").fill(repository);
+  await dialog.getByLabel("Repository personal access token").fill(token);
+  await dialog
+    .getByRole("button", { name: "Add repository", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "notes.git", exact: true }),
+  ).toBeVisible();
+  expect(requests[0]?.path).toBe(`/repos/${repository}`);
+  expect(
+    requests
+      .slice(1)
+      .every(({ path }) => path.startsWith("/repositories/1/git/")),
+  ).toBe(true);
+  expect(requests.map(({ authorization }) => authorization)).toEqual(
+    Array(6).fill(`Bearer ${token}`),
+  );
+});
+
+test("adds a repository at a reused address and preserves the older copy's pending edit", async ({
+  page,
+}, testInfo) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  const pendingEdit = "# Edit in the older repository\n";
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await page.getByLabel("Markdown source").fill(pendingEdit);
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+
+  const reused = {
+    id: 2,
+    full_name: "writer/notes",
+    default_branch: "main",
+    private: true,
+  };
+  let releaseDiscovery!: () => void;
+  const discovery = new Promise<void>((resolve) => {
+    releaseDiscovery = resolve;
+  });
+  await page.route("https://api.github.com/user/repos?*", async (route) => {
+    await discovery;
+    await route.fulfill({ json: [reused] });
+  });
+  await page.route("https://api.github.com/repositories/2", (route) =>
+    route.fulfill({ json: reused }),
+  );
+
+  await page
+    .getByRole("button", { name: "GitHub account", exact: true })
+    .click();
+  await page
+    .getByLabel("Personal access token", { exact: true })
+    .fill("test-account-token");
+  await page
+    .getByRole("button", { name: "Connect account", exact: true })
+    .click();
+  await expect(page.getByText("Connected as writer.")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Add repository", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await page.setViewportSize({ width: 390, height: 360 });
+  const load = dialog.getByRole("button", { name: "Load repositories" });
+  await load.click();
+  await expect(load).toBeDisabled();
+  expect(await dialog.evaluate((element) => element.scrollTop)).toBeGreaterThan(
+    0,
+  );
+  await expect(
+    dialog.getByRole("status").filter({ hasText: "Loading repositories…" }),
+  ).toBeInViewport({ ratio: 1 });
+  await page.screenshot({
+    path: testInfo.outputPath("repository-discovery-loading.png"),
+  });
+  releaseDiscovery();
+  await dialog.getByRole("button", { name: "writer/notes Private" }).click();
+  await dialog
+    .getByRole("button", { name: "Add repository", exact: true })
+    .click();
+  await expect(dialog).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(
+    page.getByRole("button", { name: "Changes 0", exact: true }),
+  ).toBeVisible();
+  const savedCopies = page
+    .locator("button.workspace")
+    .filter({ hasText: "notes" });
+  await expect(savedCopies).toHaveCount(2);
+  await savedCopies.and(page.locator(":not(.active)")).click();
+  await expect(
+    page.getByRole("button", { name: "Changes 1", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(page.getByLabel("Markdown source")).toHaveValue(pendingEdit);
+});
+
 test("rejects a stale discovery selection before downloading repository contents", async ({
   page,
 }) => {

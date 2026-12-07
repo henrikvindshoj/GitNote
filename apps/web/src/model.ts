@@ -74,7 +74,7 @@ export function repositoryAddress(
   const exactName = knownNames.find(
     (knownName) => knownName?.toLowerCase() === name.toLowerCase(),
   );
-  const parsedName = name.replace(/\.git$/, "");
+  const parsedName = isUrl ? name.replace(/\.git$/, "") : name;
   if (isUrl && exactName && name !== parsedName)
     throw new AmbiguousRepositoryAddressError();
   return validateRepositoryFullName(exactName ?? parsedName);

@@ -91,11 +91,13 @@ function Dialog({
   children,
   close,
   busy,
+  status,
 }: {
   title: string;
   children: ReactNode;
   close: (dialog: HTMLDialogElement | null) => void;
   busy: boolean;
+  status?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -114,16 +116,28 @@ function Dialog({
         if (!busy) dismiss();
       }}
     >
-      <div className="dialog-heading">
-        <h2 id={titleId}>{title}</h2>
-        <button
-          aria-label="Close dialog"
-          className="icon-button"
-          disabled={busy}
-          onClick={dismiss}
-        >
-          <X size={20} />
-        </button>
+      <div className="dialog-header">
+        <div className="dialog-heading">
+          <h2 id={titleId}>{title}</h2>
+          <button
+            aria-label="Close dialog"
+            className="icon-button"
+            disabled={busy}
+            onClick={dismiss}
+          >
+            <X size={20} />
+          </button>
+        </div>
+        {status !== undefined && (
+          <div role="status" className={status ? "busy" : undefined}>
+            {status && (
+              <>
+                <RefreshCw aria-hidden="true" className="spin" size={15} />
+                {status}
+              </>
+            )}
+          </div>
+        )}
       </div>
       {children}
     </dialog>
@@ -414,10 +428,6 @@ export default function App() {
     const override = addToken?.value.trim() ?? "";
     await run("Downloading repository…", async () => {
       if (!fullName) throw addressError;
-      if (
-        workspaces.some((w) => w.fullName.toLowerCase() === normalizedAddress)
-      )
-        throw new Error("This repository is already on this device.");
       const next = await new GitHubClient(override || token).download(
         fullName,
         expectedRepositoryId,
@@ -425,10 +435,10 @@ export default function App() {
           rememberAddRepository(fullName, repository);
           if (addToken && addToken.repositoryId === undefined)
             setAddToken({ ...addToken, repositoryId: repository.id });
+          if (workspaces.some((w) => w.id === String(repository.id)))
+            throw new Error("This repository is already on this device.");
         },
       );
-      if (workspaces.some((w) => w.id === next.id))
-        throw new Error("This repository is already on this device.");
       await saveWorkspace(next);
       if (override) setRepositoryToken(next.id, override);
       setWorkspaces((current) => [...current, next]);
@@ -970,16 +980,9 @@ export default function App() {
             }[modal]
           }
           busy={!!busy}
+          status={busy}
           close={closeModal}
         >
-          <div role="status" className={busy ? "busy" : undefined}>
-            {busy && (
-              <>
-                <RefreshCw aria-hidden="true" className="spin" size={15} />
-                {busy}
-              </>
-            )}
-          </div>
           {errorMessage && (
             <div
               className="alert error"
