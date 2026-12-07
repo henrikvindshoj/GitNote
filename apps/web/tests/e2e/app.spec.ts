@@ -511,6 +511,17 @@ test("restores the sidebar and private note edits offline while signed out", asy
   await editor.click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.insertText(" Written offline.");
+  const ideasFolder = page.getByRole("button", { name: /^ideas\b/ });
+  const advancedNote = page.getByRole("button", { name: /^advanced\.md/ });
+  await ideasFolder.click();
+  await advancedNote.click();
+  const source = page.getByLabel("Markdown source");
+  await expect(source).toHaveValue(
+    "---\ntitle: Metadata\n---\n\n# Advanced note\n",
+  );
+  const offlineMarkdown =
+    "---\ntitle: Metadata\n---\n\n# Edited in Source\n\n**Offline**\n";
+  await source.fill(offlineMarkdown);
   await page.getByRole("button", { name: "Hide sidebar" }).click();
   await expect(page.getByText("Saved on this device")).toBeVisible();
   await page.reload();
@@ -521,7 +532,7 @@ test("restores the sidebar and private note edits offline while signed out", asy
   await expect(
     page.getByRole("button", { name: "GitHub account", exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Changes 2" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Changes 3" })).toBeVisible();
   await expect(root).toHaveCSS("background-color", "rgb(250, 250, 249)");
   await expect(page.getByLabel("Appearance")).toHaveValue("light");
   await page.getByRole("button", { name: /README.md/ }).click();
@@ -529,6 +540,10 @@ test("restores the sidebar and private note edits offline while signed out", asy
   await expect(
     page.getByText("Uncommitted changes", { exact: true }),
   ).toBeVisible();
+  await ideasFolder.click();
+  await advancedNote.click();
+  await expect(source).toHaveValue(offlineMarkdown);
+  await expect(advancedNote.getByLabel("Uncommitted changes")).toBeVisible();
   await expect(
     page.getByRole("button", { name: /^Sync changes/ }),
   ).toBeDisabled();
