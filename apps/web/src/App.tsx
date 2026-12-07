@@ -167,14 +167,15 @@ export default function App() {
   );
   const repositoryTokenInput = useRef<HTMLInputElement>(null);
   const repositoryAddressInput = useRef<HTMLInputElement>(null);
-  const addError = useRef<HTMLDivElement>(null);
+  const dialogError = useRef<HTMLDivElement>(null);
   const [user, setUser] = useState<GitHubUser | null>(null);
   const [repos, setRepos] = useState<Repository[]>([]);
   const [repoQuery, setRepoQuery] = useState("");
   const [address, setAddress] = useState("");
   const [addRepositories, setAddRepositories] = useState(
-    () => new Map<string, { name: string; id?: number }>(),
+    () => new Map<string, { name: string; ids: number[] }>(),
   );
+  const [discoverySelection, setDiscoverySelection] = useState<number>();
   const [addToken, setAddToken] = useState<{
     value: string;
     address: RepositoryFullName;
@@ -196,8 +197,8 @@ export default function App() {
   const failedSaves = useRef(new Set<string>());
   const [hasLock, setHasLock] = useState(false);
   useLayoutEffect(() => {
-    const body = addError.current?.closest(".dialog-body");
-    if (modal === "add" && error && body) body.scrollTop = 0;
+    const body = dialogError.current?.closest(".dialog-body");
+    if (error && body) body.scrollTop = 0;
   }, [modal, error]);
   useEffect(() => {
     let active = true;
@@ -287,14 +288,18 @@ export default function App() {
   } catch (cause) {
     addressError = cause;
   }
+  const normalizedAddress = fullName?.toLowerCase() ?? "";
+  const knownIds = addRepositories.get(normalizedAddress)?.ids ?? [];
   const ambiguityMessage =
     addressError instanceof AmbiguousRepositoryAddressError
       ? addressError.message
-      : "";
-  const normalizedAddress = fullName?.toLowerCase() ?? "";
+      : discoverySelection === undefined && knownIds.length > 1
+        ? "This address has identified different repositories. Reselect the intended repository from the list or enter another address for it."
+        : "";
   const matchesTokenAddress =
     addToken?.address.toLowerCase() === normalizedAddress;
-  const expectedRepositoryId = addRepositories.get(normalizedAddress)?.id;
+  const expectedRepositoryId =
+    discoverySelection ?? (knownIds.length === 1 ? knownIds[0] : undefined);
   const matchesTokenRepository =
     addToken?.repositoryId !== undefined &&
     addToken.repositoryId === expectedRepositoryId;
@@ -312,9 +317,14 @@ export default function App() {
         autoFocus={modal === "repository"}
         required={modal === "repository"}
         disabled={
-          !!busy || (modal === "add" && !normalizedAddress && !addToken)
+          !!busy ||
+          (modal === "add" &&
+            (!normalizedAddress || !!ambiguityMessage) &&
+            !addToken)
         }
-        readOnly={modal === "add" && tokenDestinationChanged}
+        readOnly={
+          modal === "add" && (!!ambiguityMessage || tokenDestinationChanged)
+        }
         aria-describedby={
           modal === "add" ? "add-token-hint add-token-status" : undefined
         }
@@ -353,18 +363,35 @@ export default function App() {
     setQuery("");
     setPane("notes");
   }
-  function updateWorkspace(next: Workspace) {
+  function markReusedAddress(next: Workspace): [Workspace, Workspace[]] {
+    const matchingCopies = workspaces.filter(
+      (w) =>
+        w.id !== next.id &&
+        w.fullName.toLowerCase() === next.fullName.toLowerCase(),
+    );
+    if (!matchingCopies.length) return [next, []];
+    return [
+      { ...next, githubAddressReused: true },
+      matchingCopies
+        .filter((w) => !w.githubAddressReused)
+        .map((w) => ({ ...w, githubAddressReused: true })),
+    ];
+  }
+  function updateWorkspace(next: Workspace, markedCopies: Workspace[] = []) {
     setWorkspaces((current) =>
-      [...current.filter((w) => w.id !== next.id), next].sort((a, b) =>
-        a.fullName.localeCompare(b.fullName),
-      ),
+      [
+        ...current
+          .filter((w) => w.id !== next.id)
+          .map((w) => markedCopies.find((copy) => copy.id === w.id) ?? w),
+        next,
+      ].sort((a, b) => a.fullName.localeCompare(b.fullName)),
     );
     const version = ++revision.current;
     unsaved.current = true;
     setSaveStatus("Saving…");
     writes.current = writes.current.then(async () => {
       try {
-        await saveWorkspace(next);
+        await saveWorkspace(next, markedCopies);
         failedSaves.current.delete(next.id);
         if (version === revision.current) {
           unsaved.current = failedSaves.current.size > 0;
@@ -402,22 +429,24 @@ export default function App() {
   function clearAddDraft() {
     setAddress("");
     setAddRepositories(new Map());
+    setDiscoverySelection(undefined);
     setAddToken(undefined);
   }
   function rememberAddRepository(address: string, repository?: Repository) {
     setAddRepositories((current) => {
       const next = new Map(current);
-      if (repository) {
-        const canonicalAddress = repository.full_name.toLowerCase();
-        if (next.get(canonicalAddress)?.id === undefined)
-          next.set(canonicalAddress, {
-            name: repository.full_name,
-            id: repository.id,
-          });
+      for (const name of [address, repository?.full_name]) {
+        if (!name) continue;
+        const key = name.toLowerCase();
+        const ids = next.get(key)?.ids ?? [];
+        next.set(key, {
+          name,
+          ids:
+            repository && !ids.includes(repository.id)
+              ? [...ids, repository.id]
+              : ids,
+        });
       }
-      const key = address.toLowerCase();
-      if (repository || !next.has(key))
-        next.set(key, { name: address, id: repository?.id });
       return next;
     });
   }
@@ -439,7 +468,7 @@ export default function App() {
     const override = addToken?.value.trim() ?? "";
     await run("Downloading repository…", async () => {
       if (!fullName) throw addressError;
-      const next = await new GitHubClient(override || token).download(
+      const downloaded = await new GitHubClient(override || token).download(
         fullName,
         expectedRepositoryId,
         (repository) => {
@@ -450,13 +479,7 @@ export default function App() {
             throw new Error("This repository is already on this device.");
         },
       );
-      const matchingCopies = workspaces.filter(
-        (w) => w.fullName.toLowerCase() === next.fullName.toLowerCase(),
-      );
-      const markedCopies = matchingCopies
-        .filter((w) => !w.githubAddressReused)
-        .map((w) => ({ ...w, githubAddressReused: true }));
-      if (matchingCopies.length) next.githubAddressReused = true;
+      const [next, markedCopies] = markReusedAddress(downloaded);
       await writes.current;
       await saveWorkspace(next, markedCopies);
       if (override) setRepositoryToken(next.id, override);
@@ -1015,7 +1038,7 @@ export default function App() {
           {errorMessage && (
             <div
               className="alert error"
-              ref={modal === "add" ? addError : null}
+              ref={modal === "add" || modal === "sync" ? dialogError : null}
             >
               <span role="alert">{errorMessage}</span>
               {modal === "sync" &&
@@ -1141,7 +1164,10 @@ export default function App() {
                     disabled={!!busy}
                     aria-invalid={ambiguityMessage ? true : undefined}
                     aria-describedby="add-address-status"
-                    onChange={(e) => setAddress(e.target.value)}
+                    onChange={(e) => {
+                      setAddress(e.target.value);
+                      setDiscoverySelection(undefined);
+                    }}
                   />
                 </label>
                 <div id="add-address-status" role="status">
@@ -1166,7 +1192,9 @@ export default function App() {
                       className="secondary"
                       onClick={() => {
                         setAddToken(undefined);
-                        if (normalizedAddress)
+                        if (ambiguityMessage)
+                          repositoryAddressInput.current?.focus();
+                        else if (normalizedAddress)
                           repositoryTokenInput.current?.focus();
                       }}
                     >
@@ -1228,6 +1256,7 @@ export default function App() {
                             }
                             onClick={() => {
                               setAddress(r.full_name);
+                              setDiscoverySelection(r.id);
                               rememberAddRepository(r.full_name, r);
                               if (
                                 addToken?.address.toLowerCase() ===
@@ -1245,7 +1274,11 @@ export default function App() {
                             <BookOpen size={17} />
                             <span>
                               {r.full_name}
-                              <small>{r.private ? "Private" : "Public"}</small>
+                              <small>
+                                {r.private ? "Private" : "Public"}
+                                {(addRepositories.get(r.full_name.toLowerCase())
+                                  ?.ids.length ?? 0) > 1 && ` · ID ${r.id}`}
+                              </small>
                             </span>
                             {expectedRepositoryId === r.id ? (
                               <Check size={16} aria-hidden="true" />
@@ -1359,8 +1392,9 @@ export default function App() {
                     author,
                     email,
                   );
-                  updateWorkspace(next);
+                  updateWorkspace(...markReusedAddress(next));
                   await writes.current;
+                  if (unsaved.current) return;
                   setModal(null);
                   setNotice(
                     `Synced ${dirty.length} ${dirty.length === 1 ? "note" : "notes"} to GitHub. Commit ${next.head.slice(0, 8)}.`,

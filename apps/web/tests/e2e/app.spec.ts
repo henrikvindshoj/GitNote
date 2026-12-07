@@ -420,7 +420,7 @@ test("connects, discovers repositories, syncs one commit, and never persists the
 test("isolates repository tokens and applies changes on the next operation", async ({
   page,
   context,
-}) => {
+}, testInfo) => {
   const accountToken = "test-token-not-real";
   const repositoryToken = "test-repository-token";
   const replacementToken = "test-replacement-token";
@@ -563,16 +563,30 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await page.getByRole("button", { name: /README.md/ }).click();
   await page.getByRole("button", { name: "Source", exact: true }).click();
   await page.getByLabel("Markdown source").fill("# Pending repository edit");
+  await page.setViewportSize({ width: 390, height: 360 });
   await sync.click();
   await commit.click();
+  const syncDialogBody = dialog.locator(".dialog-body");
+  expect(
+    await syncDialogBody.evaluate((element) => element.scrollTop),
+  ).toBeGreaterThan(0);
   await expect(
     dialog.getByRole("status").filter({ hasText: "Committing and syncing…" }),
   ).toBeVisible();
   releaseSync();
   await expect(error).toContainText("GitHub 404");
   await expect(error).not.toContainText(repositoryToken);
+  const settingsFromError = dialog.getByRole("button", {
+    name: "Repository settings",
+  });
+  await expect(error).toBeInViewport({ ratio: 1 });
+  await expect(settingsFromError).toBeInViewport({ ratio: 1 });
+  await page.screenshot({
+    path: testInfo.outputPath("sync-auth-error-compact.png"),
+  });
   expectCredentials(repositoryToken, 5);
-  await dialog.getByRole("button", { name: "Repository settings" }).click();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await settingsFromError.click();
   await expect(dialog).toHaveAccessibleName("Repository settings");
   await expect(tokenInput).toHaveValue("");
   await page.getByRole("button", { name: "Clear token" }).click();
@@ -820,6 +834,84 @@ test("adds a repository at a reused address and preserves the older copy's pendi
   await expect(olderCopy).toBeVisible();
   await expect(link).toHaveCount(0);
 });
+
+for (const removedId of [1, 2]) {
+  test(`keeps reused addresses hidden after sync, removal of ID ${removedId}, and reload`, async ({
+    page,
+  }) => {
+    await mockGitHub(page);
+    await addRepository(page);
+    await page.getByRole("button", { name: /README.md/ }).click();
+    await page.getByRole("button", { name: "Source", exact: true }).click();
+    const pending = "# Pending in the original copy";
+    await page.getByLabel("Markdown source").fill(pending);
+    await expect(page.getByText("Saved on this device")).toBeVisible();
+    const link = page.getByRole("link", { name: "View on GitHub" });
+    await expect(link).toHaveAttribute(
+      "href",
+      "https://github.com/writer/notes",
+    );
+
+    await page.getByLabel("Add repository", { exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Repository address").fill("writer/other");
+    await dialog
+      .getByLabel("Repository personal access token")
+      .fill("test-other-repository-token");
+    await dialog.getByRole("button", { name: "Add repository" }).click();
+    await expect(link).toHaveAttribute(
+      "href",
+      "https://github.com/writer/other",
+    );
+    await page.getByRole("button", { name: /README.md/ }).click();
+    await page.getByRole("button", { name: "Source", exact: true }).click();
+    await page
+      .getByLabel("Markdown source")
+      .fill("# Edited in the renamed copy");
+    await page.route("https://api.github.com/repositories/2", (route) =>
+      route.fulfill({
+        json: { id: 2, full_name: "Writer/Notes", default_branch: "main" },
+      }),
+    );
+    await page
+      .getByRole("button", { name: "Sync changes", exact: true })
+      .click();
+    await dialog.getByLabel("Author name").fill("Writer");
+    await dialog.getByLabel("Author email").fill("writer@example.com");
+    await dialog.getByRole("button", { name: "Commit and sync" }).click();
+    await expect(page.getByText("Synced 1 note to GitHub.")).toBeVisible();
+
+    const sidebar = page.getByRole("navigation", { name: "Repositories" });
+    const removed = sidebar.getByRole("button", {
+      name: new RegExp(`\\bID ${removedId}\\b`),
+    });
+    const remaining = sidebar.getByRole("button", {
+      name: new RegExp(`\\bID ${removedId === 1 ? 2 : 1}\\b`),
+    });
+    await expect(link).toHaveCount(0);
+    await remaining.click();
+    await expect(link).toHaveCount(0);
+    await removed.click();
+    await page.getByRole("button", { name: "Remove local copy" }).click();
+    await expect(
+      dialog.getByText(`(ID ${removedId})`, { exact: false }),
+    ).toBeVisible();
+    await dialog.getByRole("button", { name: "Remove local copy" }).click();
+    await expect(removed).toHaveCount(0);
+    await expect(remaining).toBeVisible();
+    await expect(link).toHaveCount(0);
+    await page.reload();
+    await expect(remaining).toBeVisible();
+    await expect(link).toHaveCount(0);
+    if (removedId === 2) {
+      await page
+        .getByRole("button", { name: "Changes 1", exact: true })
+        .click();
+      await page.getByText("README.md", { exact: true }).click();
+      await expect(page.getByText(pending, { exact: true })).toBeVisible();
+    }
+  });
+}
 
 test("rejects a stale discovery selection before downloading repository contents", async ({
   page,
@@ -1332,6 +1424,99 @@ for (const credential of ["anonymous", "account", "override"]) {
     await expectDownload("/repositories/1", replacementToken);
   });
 }
+
+test("requires explicit selection when a verified name matches another discovered repository", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  const requests: { path: string; authorization?: string }[] = [];
+  await page.route(
+    /https:\/\/api\.github\.com\/(repos|repositories)\//,
+    async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      requests.push({ path, authorization: request.headers().authorization });
+      if (path === "/repositories/1" || path === "/repositories/2")
+        return route.fulfill({
+          json: {
+            id: path.endsWith("/1") ? 1 : 2,
+            full_name: path.endsWith("/1")
+              ? "writer/other"
+              : "writer/renamed-other",
+            default_branch: "main",
+          },
+        });
+      if (path === "/repositories/1/git/ref/heads/main")
+        return route.fulfill({ status: 404, json: {} });
+      await route.fallback();
+    },
+  );
+
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "GitHub account", exact: true })
+    .click();
+  await page
+    .getByLabel("Personal access token", { exact: true })
+    .fill("test-account-token");
+  await page.getByRole("button", { name: "Connect account" }).click();
+  await page.getByRole("button", { name: "Add your first repository" }).click();
+  const dialog = page.getByRole("dialog");
+  const address = dialog.getByLabel("Repository address");
+  const token = dialog.getByLabel("Repository personal access token");
+  const submit = dialog.getByRole("button", {
+    name: "Add repository",
+    exact: true,
+  });
+  const other = dialog.getByRole("button", { name: /^writer\/other Public/ });
+  await dialog.getByRole("button", { name: "Load repositories" }).click();
+  await other.click();
+  await dialog.getByRole("button", { name: "writer/notes Private" }).click();
+  await token.fill("test-notes-token");
+  await submit.click();
+  await expect(dialog.getByRole("alert")).toContainText("GitHub 404");
+  expect(requests.splice(0)).toEqual([
+    { path: "/repositories/1", authorization: "Bearer test-notes-token" },
+    {
+      path: "/repositories/1/git/ref/heads/main",
+      authorization: "Bearer test-notes-token",
+    },
+  ]);
+
+  await address.fill("writer/other");
+  await expect(address).toHaveAccessibleDescription(
+    /address has identified different repositories/,
+  );
+  await expect(other).toHaveAttribute("aria-pressed", "false");
+  await expect(token).toHaveValue("test-notes-token");
+  await expect(submit).toBeDisabled();
+  await address.evaluate((input: HTMLInputElement) =>
+    input.form!.requestSubmit(),
+  );
+  expect(requests).toEqual([]);
+  await dialog.getByRole("button", { name: "Discard token" }).click();
+  await expect(token).toHaveValue("");
+  await expect(submit).toBeDisabled();
+  await address.press("Enter");
+  await address.evaluate((input: HTMLInputElement) =>
+    input.form!.requestSubmit(),
+  );
+  expect(requests).toEqual([]);
+
+  await other.click();
+  await expect(other).toHaveAttribute("aria-pressed", "true");
+  await token.fill("test-other-token");
+  await submit.click();
+  await expect(
+    page.getByRole("heading", { name: "renamed-other" }),
+  ).toBeVisible();
+  expect(
+    requests.map(({ path }) => path.split("/").slice(1, 3).join("/")),
+  ).toEqual(Array(6).fill("repositories/2"));
+  expect(requests.map(({ authorization }) => authorization)).toEqual(
+    Array(6).fill("Bearer test-other-token"),
+  );
+});
 
 test("keeps Add repository and its token draft open during a rejected download", async ({
   page,
