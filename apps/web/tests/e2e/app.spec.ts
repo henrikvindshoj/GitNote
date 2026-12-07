@@ -777,6 +777,75 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   );
 });
 
+test("resolves a reused discovery address after disconnecting the account", async ({
+  page,
+}) => {
+  const repository = "writer/notes";
+  const override = "test-token-not-real";
+  await mockGitHub(page, true, repository);
+  const requests: { path: string; authorization?: string }[] = [];
+  await page.route(
+    /https:\/\/api\.github\.com\/(repos|repositories)\//,
+    async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      requests.push({ path, authorization: request.headers().authorization });
+      if (path === `/repos/${repository}`)
+        return route.fulfill({
+          json: { id: 2, full_name: repository, default_branch: "main" },
+        });
+      await route.fallback();
+    },
+  );
+
+  await page.goto("/");
+  const account = page.getByRole("button", { name: "GitHub account" });
+  await account.click();
+  await page
+    .getByLabel("Personal access token", { exact: true })
+    .fill("test-account-token");
+  await page.getByRole("button", { name: "Connect account" }).click();
+  const add = page.getByRole("button", { name: "Add your first repository" });
+  const dialog = page.getByRole("dialog");
+  const address = dialog.getByLabel("Repository address");
+  await add.click();
+  await dialog.getByRole("button", { name: "Load repositories" }).click();
+  await dialog.getByRole("button", { name: `${repository} Private` }).click();
+  await expect(address).toHaveValue(repository);
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await account.click();
+  await dialog.getByRole("button", { name: "Disconnect GitHub" }).click();
+
+  await add.click();
+  await expect(address).toHaveValue("");
+  await address.fill(repository);
+  await dialog.getByLabel("Repository personal access token").fill(override);
+  await dialog
+    .getByRole("button", { name: "Add repository", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "notes", exact: true }),
+  ).toBeVisible();
+  expect(requests.slice(0, 4).map(({ path }) => path)).toEqual([
+    `/repos/${repository}`,
+    "/repositories/2/git/ref/heads/main",
+    "/repositories/2/git/commits/head1",
+    "/repositories/2/git/trees/tree1",
+  ]);
+  expect(
+    requests
+      .slice(4)
+      .map(({ path }) => path)
+      .sort(),
+  ).toEqual([
+    "/repositories/2/git/blobs/blob1",
+    "/repositories/2/git/blobs/blob2",
+  ]);
+  expect(requests.map(({ authorization }) => authorization)).toEqual(
+    Array(6).fill(`Bearer ${override}`),
+  );
+});
+
 test("stops a manual download at a repository redirect and saves no copy", async ({
   page,
 }) => {

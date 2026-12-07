@@ -988,6 +988,8 @@ export default function App() {
                       setToken("");
                       setUser(null);
                       setRepos([]);
+                      if (selectedRepositoryId !== undefined) setAddress("");
+                      setDiscoveredRepository(undefined);
                       setModal(null);
                     }}
                   >
