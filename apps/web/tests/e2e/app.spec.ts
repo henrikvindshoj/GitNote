@@ -761,12 +761,22 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   await address.fill(repository);
   await expect(token).toBeEditable();
   await submit.click();
-  await expect(dialog.getByRole("alert")).toContainText(
-    "GitHub returned a different repository than expected",
-  );
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("GitHub returned a different repository");
   const close = dialog.getByRole("button", { name: "Close dialog" });
   const heading = dialog.getByRole("heading", { name: "Add a repository" });
+  async function expectErrorBelowHeading() {
+    await expect(alert).toBeInViewport({ ratio: 1 });
+    const [errorBounds, headingBounds] = await Promise.all([
+      alert.boundingBox(),
+      heading.boundingBox(),
+    ]);
+    expect(errorBounds!.y).toBeGreaterThanOrEqual(
+      headingBounds!.y + headingBounds!.height,
+    );
+  }
   await expect(close).toBeInViewport({ ratio: 1 });
+  await expectErrorBelowHeading();
   await page.screenshot({ path: testInfo.outputPath("add-repository.png") });
   const expectedMetadataRequest = {
     path: metadataPath,
@@ -784,12 +794,23 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   );
   await expect(heading).toBeInViewport({ ratio: 1 });
   await expect(close).toBeInViewport({ ratio: 1 });
-  await dialog.evaluate((element) => (element.scrollTop = 42));
-  await expect(heading).toBeInViewport({ ratio: 1 });
-  await expect(close).toBeInViewport({ ratio: 1 });
+  await expectErrorBelowHeading();
   await page.screenshot({
     path: testInfo.outputPath("add-repository-compact.png"),
   });
+  await dialog.evaluate((element) => (element.scrollTop = 42));
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  await expect(close).toBeInViewport({ ratio: 1 });
+
+  await token.fill("");
+  await submit.click();
+  await expect(alert).toContainText("GitHub returned a different repository");
+  expect(requests).toEqual([
+    expectedMetadataRequest,
+    expectedMetadataRequest,
+    { path: metadataPath, authorization: "Bearer test-account-token" },
+  ]);
+  requests.length = 0;
 
   await close.click();
   await page.getByRole("button", { name: "Add your first repository" }).click();
@@ -800,12 +821,12 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   await token.fill(newToken);
   await submit.click();
   await expect(page.getByRole("heading", { name: "notes.git" })).toBeVisible();
-  expect(requests[2]).toEqual({
+  expect(requests[0]).toEqual({
     path: manualPath,
     authorization: `Bearer ${newToken}`,
   });
-  expect(requests[3]?.path).toBe("/repositories/2/git/ref/heads/main");
-  expect(requests.slice(2).map(({ authorization }) => authorization)).toEqual(
+  expect(requests[1]?.path).toBe("/repositories/2/git/ref/heads/main");
+  expect(requests.map(({ authorization }) => authorization)).toEqual(
     Array(6).fill(`Bearer ${newToken}`),
   );
 });
@@ -1017,7 +1038,7 @@ for (const credential of ["anonymous", "account", "override"]) {
     const replacementToken = "test-replacement-token";
     const requests: { path: string; authorization?: string }[] = [];
     const metadataPath = "/repos/writer/notes";
-    const canonicalName =
+    let canonicalName =
       credential === "account" ? "writer/renamed-notes.git" : "writer/notes";
     await page.route(
       /https:\/\/api\.github\.com\/(repos|repositories)\//,
@@ -1105,6 +1126,14 @@ for (const credential of ["anonymous", "account", "override"]) {
     await expectDownload("/repositories/1", fallbackToken);
 
     await address.fill(canonicalName);
+    if (credential === "account") {
+      canonicalName = "writer/latest-notes";
+      await tokenInput.fill(originalToken);
+      await submit.click();
+      await expect(alert).toContainText("GitHub 404");
+      await expectDownload("/repositories/1", originalToken);
+      await tokenInput.fill("");
+    }
     await tokenInput.fill(replacementToken);
     failBlob = false;
     await submit.click();
@@ -1177,14 +1206,16 @@ test("keeps private notes and pending edits offline after repository tokens are 
   await page.getByRole("button", { name: "Add your first repository" }).click();
   const address = page.getByLabel("Repository address");
   await address.fill("writer/notes.git.git");
-  await page
-    .getByLabel("Repository personal access token")
-    .fill("test-token-not-real");
+  const tokenInput = page.getByLabel("Repository personal access token");
+  await tokenInput.fill("test-token-not-real");
   const submit = page
     .getByRole("dialog")
     .getByRole("button", { name: "Add repository", exact: true });
   await address.fill("writer/notes");
   await expect(submit).toBeDisabled();
+  await address.fill("writer/notes.git");
+  await tokenInput.fill("");
+  await tokenInput.fill("test-token-not-real");
   await address.fill("https://github.com/writer/notes.git.git");
   await submit.click();
   await expect(page.getByRole("button", { name: /README.md/ })).toBeVisible();

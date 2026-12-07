@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ChangeEvent,
@@ -152,17 +153,14 @@ export default function App() {
   );
   const repositoryTokenInput = useRef<HTMLInputElement>(null);
   const repositoryAddressInput = useRef<HTMLInputElement>(null);
+  const addError = useRef<HTMLDivElement>(null);
   const [user, setUser] = useState<GitHubUser | null>(null);
   const [repos, setRepos] = useState<Repository[]>([]);
   const [repoQuery, setRepoQuery] = useState("");
   const [address, setAddress] = useState("");
-  const [discoveredRepository, setDiscoveredRepository] =
-    useState<Repository>();
-  const [resolvedRepository, setResolvedRepository] = useState<{
-    address: RepositoryFullName;
-    id: number;
-    fullName: string;
-  }>();
+  const [addRepositories, setAddRepositories] = useState(
+    () => new Map<string, { name: string; id?: number }>(),
+  );
   const [addToken, setAddToken] = useState<{
     value: string;
     address: RepositoryFullName;
@@ -183,6 +181,10 @@ export default function App() {
   const unsaved = useRef(false);
   const failedSaves = useRef(new Set<string>());
   const [hasLock, setHasLock] = useState(false);
+  useLayoutEffect(() => {
+    const dialog = addError.current?.closest("dialog");
+    if (modal === "add" && error && dialog) dialog.scrollTop = 0;
+  }, [modal, error]);
   useEffect(() => {
     let active = true;
     let release: (() => void) | undefined;
@@ -255,10 +257,7 @@ export default function App() {
   try {
     fullName = repositoryAddress(
       address,
-      discoveredRepository?.full_name,
-      addToken?.address,
-      resolvedRepository?.address,
-      resolvedRepository?.fullName,
+      ...Array.from(addRepositories.values(), ({ name }) => name),
     );
   } catch (cause) {
     addressError = cause;
@@ -268,20 +267,9 @@ export default function App() {
       ? addressError.message
       : "";
   const normalizedAddress = fullName?.toLowerCase() ?? "";
-  const selectedRepositoryId =
-    discoveredRepository?.full_name.toLowerCase() === normalizedAddress
-      ? discoveredRepository.id
-      : undefined;
-  const matchesResolvedRepository =
-    resolvedRepository &&
-    (resolvedRepository.address.toLowerCase() === normalizedAddress ||
-      resolvedRepository.fullName.toLowerCase() === normalizedAddress);
   const matchesTokenAddress =
     addToken?.address.toLowerCase() === normalizedAddress;
-  const expectedRepositoryId =
-    selectedRepositoryId ??
-    (matchesResolvedRepository ? resolvedRepository.id : undefined) ??
-    (matchesTokenAddress ? addToken?.repositoryId : undefined);
+  const expectedRepositoryId = addRepositories.get(normalizedAddress)?.id;
   const matchesTokenRepository =
     addToken?.repositoryId !== undefined &&
     addToken.repositoryId === expectedRepositoryId;
@@ -309,6 +297,8 @@ export default function App() {
           value: addToken?.value ?? "",
           onChange: (event: ChangeEvent<HTMLInputElement>) => {
             const value = event.target.value;
+            if (value && fullName && !addRepositories.has(normalizedAddress))
+              rememberAddRepository(fullName);
             setAddToken(
               value && fullName
                 ? {
@@ -386,9 +376,25 @@ export default function App() {
   }
   function clearAddDraft() {
     setAddress("");
-    setDiscoveredRepository(undefined);
-    setResolvedRepository(undefined);
+    setAddRepositories(new Map());
     setAddToken(undefined);
+  }
+  function rememberAddRepository(address: string, repository?: Repository) {
+    setAddRepositories((current) => {
+      const next = new Map(current);
+      if (repository) {
+        const canonicalAddress = repository.full_name.toLowerCase();
+        if (next.get(canonicalAddress)?.id === undefined)
+          next.set(canonicalAddress, {
+            name: repository.full_name,
+            id: repository.id,
+          });
+      }
+      const key = address.toLowerCase();
+      if (repository || !next.has(key))
+        next.set(key, { name: address, id: repository?.id });
+      return next;
+    });
   }
   function openModal(next: Modal) {
     setError("");
@@ -416,15 +422,7 @@ export default function App() {
         fullName,
         expectedRepositoryId,
         (repository) => {
-          setResolvedRepository({
-            address:
-              matchesResolvedRepository &&
-              resolvedRepository.id === repository.id
-                ? resolvedRepository.address
-                : fullName,
-            id: repository.id,
-            fullName: repository.full_name,
-          });
+          rememberAddRepository(fullName, repository);
           if (addToken && addToken.repositoryId === undefined)
             setAddToken({ ...addToken, repositoryId: repository.id });
         },
@@ -983,7 +981,10 @@ export default function App() {
             )}
           </div>
           {errorMessage && (
-            <div className="alert error">
+            <div
+              className="alert error"
+              ref={modal === "add" ? addError : null}
+            >
               <span role="alert">{errorMessage}</span>
               {modal === "sync" &&
                 error instanceof GitHubRequestError &&
@@ -1195,7 +1196,7 @@ export default function App() {
                             }
                             onClick={() => {
                               setAddress(r.full_name);
-                              setDiscoveredRepository(r);
+                              rememberAddRepository(r.full_name, r);
                               if (
                                 addToken?.address.toLowerCase() ===
                                   r.full_name.toLowerCase() &&
