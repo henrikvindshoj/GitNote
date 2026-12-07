@@ -473,6 +473,15 @@ test("isolates repository tokens and applies changes on the next operation", asy
   expectCredentials(accountToken, 2);
 
   await expect(tokenInput).toHaveAttribute("type", "password");
+  const address = page.getByLabel("Repository address");
+  await tokenInput.fill(repositoryToken);
+  await address.fill("https://github.com/Writer/Notes.git");
+  await expect(tokenInput).toHaveValue(repositoryToken);
+  await page.getByRole("button", { name: "writer/other Public" }).click();
+  await expect(tokenInput).toHaveValue("");
+  await tokenInput.fill(otherToken);
+  await address.fill("writer/notes");
+  await expect(tokenInput).toHaveValue("");
   await tokenInput.fill(repositoryToken);
   await submitAdd.click();
   const error = dialog.getByRole("alert");
@@ -503,8 +512,11 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await commit.click();
   await expect(error).toContainText("GitHub 404");
   await expect(error).not.toContainText(repositoryToken);
-  expectCredentials(repositoryToken, 4);
-  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  expectCredentials(repositoryToken, 5);
+  await dialog.getByRole("button", { name: "Repository settings" }).click();
+  await expect(dialog).toHaveAccessibleName("Repository settings");
+  await expect(tokenInput).toHaveValue("");
+  await page.getByRole("button", { name: "Clear token" }).click();
   await expect(page.getByLabel("Markdown source")).toHaveValue(
     "# Pending repository edit",
   );
@@ -512,13 +524,10 @@ test("isolates repository tokens and applies changes on the next operation", asy
     page.getByRole("button", { name: "Changes 1", exact: true }),
   ).toBeVisible();
 
-  await settings.click();
-  await expect(tokenInput).toHaveValue("");
-  await page.getByRole("button", { name: "Clear token" }).click();
   await sync.click();
   await commit.click();
   await expect(error).toContainText("GitHub 404");
-  expectCredentials(accountToken, 4);
+  expectCredentials(accountToken, 5);
   await dialog.getByRole("button", { name: "Close dialog" }).click();
 
   await context.setOffline(true);
@@ -537,7 +546,7 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await sync.click();
   await commit.click();
   await expect(page.getByText("Synced 1 note to GitHub.")).toBeVisible();
-  expectCredentials(replacementToken, 4);
+  expectCredentials(replacementToken, 5);
 
   await page.getByRole("button", { name: "Remove local copy" }).click();
   await dialog.getByRole("button", { name: "Remove local copy" }).click();
@@ -550,7 +559,7 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await sync.click();
   await commit.click();
   await expect(page.getByText("Synced 1 note to GitHub.")).toBeVisible();
-  expectCredentials(otherToken, 4);
+  expectCredentials(otherToken, 5);
 
   await add.first().click();
   await page.getByLabel("Repository address").fill("writer/notes");

@@ -37,7 +37,7 @@ import {
   type Repository,
   type Workspace,
 } from "./model";
-import { GitHubClient } from "./github";
+import { GitHubClient, GitHubRequestError } from "./github";
 import { loadWorkspaces, removeWorkspace, saveWorkspace } from "./storage";
 import AppearanceSelect from "./AppearanceSelect";
 import NoteEditor, { downloadText } from "./NoteEditor";
@@ -151,7 +151,7 @@ export default function App() {
   const [author, setAuthor] = useState("");
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | Error>("");
   const [notice, setNotice] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
@@ -226,6 +226,7 @@ export default function App() {
   const dirty = workspace ? changes(workspace) : [];
   const repositoryToken = workspace && repositoryTokens.get(workspace.id);
   const syncToken = repositoryToken || token;
+  const errorMessage = error instanceof Error ? error.message : error;
   const disabled = !!busy || !loaded || !hasLock;
   const repositoryTokenField = (
     <label>
@@ -234,6 +235,7 @@ export default function App() {
         ref={repositoryTokenInput}
         type="password"
         autoComplete="off"
+        autoFocus={modal === "repository"}
         required={modal === "repository"}
         disabled={!!busy}
       />
@@ -293,7 +295,7 @@ export default function App() {
     } catch (cause) {
       setError(
         cause instanceof Error
-          ? cause.message
+          ? cause
           : "Something went wrong. Please try again.",
       );
     } finally {
@@ -304,6 +306,21 @@ export default function App() {
     setError("");
     setNewPath("");
     setModal(next);
+  }
+  function changeRepositoryAddress(next: string) {
+    setAddress(next);
+    const input = repositoryTokenInput.current;
+    if (!input?.value) return;
+    try {
+      if (
+        repositoryAddress(next).toLowerCase() ===
+        repositoryAddress(address).toLowerCase()
+      )
+        return;
+    } catch {
+      // An invalid address cannot identify the repository the token was entered for.
+    }
+    input.value = "";
   }
   async function addRepository(input: string) {
     if (disabled || !online) return;
@@ -564,9 +581,9 @@ export default function App() {
             <h1>A little space for big ideas.</h1>
           </header>
         )}
-        {!modal && error && (
+        {!modal && errorMessage && (
           <div className="alert error" role="alert">
-            {error}
+            {errorMessage}
             <button aria-label="Dismiss error" onClick={() => setError("")}>
               <X size={16} />
             </button>
@@ -869,10 +886,21 @@ export default function App() {
             setError("");
           }}
         >
-          {error && (
-            <p className="alert error" role="alert">
-              {error}
-            </p>
+          {errorMessage && (
+            <div className="alert error">
+              <span role="alert">{errorMessage}</span>
+              {modal === "sync" &&
+                error instanceof GitHubRequestError &&
+                [401, 403, 404].includes(error.status) && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => openModal("repository")}
+                  >
+                    Repository settings
+                  </button>
+                )}
+            </div>
           )}
           {modal === "account" && (
             <>
@@ -979,7 +1007,7 @@ export default function App() {
                     required
                     placeholder="owner/repository or GitHub URL"
                     value={address}
-                    onChange={(e) => setAddress(e.target.value)}
+                    onChange={(e) => changeRepositoryAddress(e.target.value)}
                   />
                 </label>
                 {repositoryTokenField}
@@ -1033,7 +1061,7 @@ export default function App() {
                               workspaces.some((w) => w.id === String(r.id))
                             }
                             onClick={() => {
-                              setAddress(r.full_name);
+                              changeRepositoryAddress(r.full_name);
                               repositoryTokenInput.current?.focus();
                             }}
                           >

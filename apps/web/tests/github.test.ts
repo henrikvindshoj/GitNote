@@ -24,6 +24,7 @@ function transport(responses: unknown[]) {
 describe("GitHub integration", () => {
   it("commits all changes over the base tree, then updates the branch without force", async () => {
     const fetch = transport([
+      { id: 1 },
       { object: { sha: "old" } },
       { sha: "newtree" },
       { sha: "newcommit" },
@@ -35,7 +36,10 @@ describe("GitHub integration", () => {
       "Writer",
       "writer@example.com",
     );
-    expect(fetch.mock.calls[0][0]).toContain("heads/notes%2Fmain");
+    expect(fetch.mock.calls[0][0]).toBe(
+      "https://api.github.com/repos/writer/notes",
+    );
+    expect(fetch.mock.calls[1][0]).toContain("heads/notes%2Fmain");
     for (const [, request] of fetch.mock.calls) {
       expect(request).toMatchObject({
         cache: "no-store",
@@ -43,7 +47,7 @@ describe("GitHub integration", () => {
         headers: { Authorization: "Bearer token" },
       });
     }
-    expect(JSON.parse(fetch.mock.calls[1][1]!.body as string)).toEqual({
+    expect(JSON.parse(fetch.mock.calls[2][1]!.body as string)).toEqual({
       base_tree: "base",
       tree: [
         {
@@ -54,12 +58,12 @@ describe("GitHub integration", () => {
         },
       ],
     });
-    expect(JSON.parse(fetch.mock.calls[2][1]!.body as string)).toMatchObject({
+    expect(JSON.parse(fetch.mock.calls[3][1]!.body as string)).toMatchObject({
       parents: ["old"],
       message: "Update notes",
       tree: "newtree",
     });
-    expect(JSON.parse(fetch.mock.calls[3][1]!.body as string)).toEqual({
+    expect(JSON.parse(fetch.mock.calls[4][1]!.body as string)).toEqual({
       sha: "newcommit",
       force: false,
     });
@@ -67,8 +71,21 @@ describe("GitHub integration", () => {
     expect(result.head).toBe("newcommit");
     expect(workspace.notes[0].base).toBe("# Hello");
   });
+  it("refuses to write when the repository ID has changed", async () => {
+    const fetch = transport([{ id: 2 }, { object: { sha: workspace.head } }]);
+    await expect(
+      new GitHubClient("token", fetch).sync(
+        workspace,
+        "Update",
+        "Writer",
+        "writer@example.com",
+      ),
+    ).rejects.toThrow("A different repository now uses this address");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(workspace.notes[0].base).toBe("# Hello");
+  });
   it("refuses to write if the remote has advanced", async () => {
-    const fetch = transport([{ object: { sha: "other" } }]);
+    const fetch = transport([{ id: 1 }, { object: { sha: "other" } }]);
     await expect(
       new GitHubClient("token", fetch).sync(
         workspace,
@@ -77,15 +94,12 @@ describe("GitHub integration", () => {
         "writer@example.com",
       ),
     ).rejects.toThrow("remote branch has changed");
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
   it("does not mark edits clean when a racing update is rejected", async () => {
-    const fetch = transport([
-      { object: { sha: "old" } },
-      { sha: "tree" },
-      { sha: "commit" },
-    ]);
+    const fetch = transport([]);
     fetch
+      .mockResolvedValueOnce(Response.json({ id: 1 }))
       .mockImplementationOnce(
         async () => new Response(JSON.stringify({ object: { sha: "old" } })),
       )
@@ -112,6 +126,39 @@ describe("GitHub integration", () => {
     ).rejects.toThrow("422");
     expect(workspace.head).toBe("old");
     expect(workspace.notes[0].base).toBe("# Hello");
+  });
+  it("follows a renamed repository's metadata redirect and downloads from its canonical name with the selected token", async () => {
+    const metadata = Response.json({
+      id: 1,
+      full_name: "writer/new-notes",
+      default_branch: "main",
+    });
+    Object.defineProperties(metadata, {
+      redirected: { value: true },
+      url: { value: "https://api.github.com/repositories/1" },
+    });
+    const fetch = transport([
+      { object: { sha: "head" } },
+      { tree: { sha: "tree" } },
+      { truncated: false, tree: [] },
+    ]).mockImplementationOnce(async (_url, request) =>
+      request?.redirect === "follow"
+        ? metadata
+        : new Response(null, { status: 301 }),
+    );
+    const result = await new GitHubClient("token", fetch).download(
+      "writer/old-notes",
+    );
+    expect(result.fullName).toBe("writer/new-notes");
+    expect(fetch.mock.calls[0][0]).toBe(
+      "https://api.github.com/repos/writer/old-notes",
+    );
+    for (const [url, request] of fetch.mock.calls.slice(1)) {
+      expect(url).toContain("/repos/writer/new-notes/git/");
+      expect(request?.redirect).toBe("error");
+    }
+    for (const [, request] of fetch.mock.calls)
+      expect(request?.headers).toHaveProperty("Authorization", "Bearer token");
   });
   it("requires authentication and valid author data before writing", async () => {
     const fetch = transport([]);

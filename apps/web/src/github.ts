@@ -19,6 +19,13 @@ const segment = encodeURIComponent;
 const repoPath = (fullName: string) =>
   `/repos/${repositoryAddress(fullName).split("/").map(segment).join("/")}`;
 
+export class GitHubRequestError extends Error {
+  constructor(readonly status: number) {
+    const guidance = errorGuidance[status];
+    super(`GitHub ${status}.${guidance ? ` ${guidance}` : ""}`);
+  }
+}
+
 export class GitHubClient {
   constructor(
     private token = "",
@@ -28,6 +35,7 @@ export class GitHubClient {
     path: string,
     method = "GET",
     body?: unknown,
+    followRedirect = false,
   ): Promise<T> {
     const response = await this.transport(`${API}${path}`, {
       method,
@@ -39,19 +47,20 @@ export class GitHubClient {
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
       cache: "no-store",
-      redirect: this.token ? "error" : "follow",
+      // Fetch retains Authorization on same-origin redirects and strips it across origins.
+      redirect:
+        method === "GET" && (followRedirect || !this.token)
+          ? "follow"
+          : "error",
       signal: AbortSignal.timeout(60_000),
     }).catch(() => {
       throw new Error(
         "Could not complete the GitHub request. Check your connection, repository address, and token.",
       );
     });
-    if (!response.ok) {
-      const guidance = errorGuidance[response.status];
-      throw new Error(
-        `GitHub ${response.status}.${guidance ? ` ${guidance}` : ""}`,
-      );
-    }
+    if (response.redirected && new URL(response.url).origin !== API)
+      throw new Error("GitHub redirected the request outside its API.");
+    if (!response.ok) throw new GitHubRequestError(response.status);
     return response.json().catch(() => {
       throw new Error("GitHub returned an invalid response.");
     }) as Promise<T>;
@@ -70,8 +79,13 @@ export class GitHubClient {
     }
   }
   async download(address: string): Promise<Workspace> {
-    const path = repoPath(address);
-    const repository = await this.request<Repository>(path);
+    const repository = await this.request<Repository>(
+      repoPath(address),
+      "GET",
+      undefined,
+      true,
+    );
+    const path = repoPath(repository.full_name);
     const ref = await this.request<{ object: { sha: string } }>(
       `${path}/git/ref/heads/${segment(repository.default_branch)}`,
     );
@@ -158,6 +172,11 @@ export class GitHubClient {
     const changed = changes(workspace);
     if (!changed.length) return workspace;
     const path = repoPath(workspace.fullName);
+    const repository = await this.request<Repository>(path);
+    if (String(repository.id) !== workspace.id)
+      throw new Error(
+        "A different repository now uses this address. Your edits are safe locally. Export them before adding a fresh copy.",
+      );
     const refPath = `${path}/git/refs/heads/${segment(workspace.branch)}`;
     const current = await this.request<{ object: { sha: string } }>(
       `${path}/git/ref/heads/${segment(workspace.branch)}`,
