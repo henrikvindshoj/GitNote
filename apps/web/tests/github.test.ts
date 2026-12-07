@@ -36,6 +36,13 @@ describe("GitHub integration", () => {
       "writer@example.com",
     );
     expect(fetch.mock.calls[0][0]).toContain("heads/notes%2Fmain");
+    for (const [, request] of fetch.mock.calls) {
+      expect(request).toMatchObject({
+        cache: "no-store",
+        redirect: "error",
+        headers: { Authorization: "Bearer token" },
+      });
+    }
     expect(JSON.parse(fetch.mock.calls[1][1]!.body as string)).toEqual({
       base_tree: "base",
       tree: [
@@ -115,7 +122,7 @@ describe("GitHub integration", () => {
         "Writer",
         "writer@example.com",
       ),
-    ).rejects.toThrow("Connect");
+    ).rejects.toThrow("repository token");
     await expect(
       new GitHubClient("token", fetch).sync(workspace, "", "Writer", "bad"),
     ).rejects.toThrow("valid");
@@ -157,6 +164,19 @@ describe("GitHub integration", () => {
       new GitHubClient("", fetch).download("writer/notes"),
     ).rejects.toThrow("too large");
   });
+  it.each([401, 403, 404])(
+    "reports GitHub %s without exposing the response body",
+    async (status) => {
+      const token = "test-repository-token";
+      const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+        Response.json({ message: `Rejected ${token}` }, { status }),
+      );
+      await expect(
+        new GitHubClient(token, fetch).download("writer/notes"),
+      ).rejects.toThrow(new RegExp(`^GitHub ${status}\\. (?!.*${token})`));
+      expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
   it("paginates account repository discovery", async () => {
     const fetch = transport([
       Array.from({ length: 100 }, (_, id) => ({ id })),

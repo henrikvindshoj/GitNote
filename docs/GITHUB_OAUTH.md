@@ -43,11 +43,13 @@ Run GitNote from Xcode with normal code signing enabled. A simulator build creat
 
 ## Web authentication
 
-The React client does not use the iOS device flow or an embedded client secret. It connects directly to GitHub’s REST API with a personal access token supplied in the account dialog.
+The React client connects directly to GitHub’s REST API. It uses an account personal access token for discovery and as the default for repository operations.
 
 1. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new).
 2. Select the repositories the browser client should access.
 3. Grant **Contents: Read and write** for sync, or read-only access for downloading notes. Required metadata access is included by GitHub.
 4. Paste the token in **GitHub account** and connect. GitNote validates it with the authenticated user endpoint.
 
-The token is held in memory only, never in IndexedDB, localStorage, sessionStorage, URLs, or the service worker cache. Re-enter it after reloading the page. Disconnecting leaves local notes intact; remove a local copy or clear site data to remove downloaded private content. Public repositories can be downloaded without authentication. Branch protection and organization policies still apply to sync.
+Supply a repository token in **Add repository** or open **Repository settings** from the repository name in the header. The repository token takes precedence for that copy’s download and sync. Clearing it restores account fallback. Public repositories can be downloaded without authentication. Branch protection and organization policies still apply to sync.
+
+Both kinds of token are held only in memory. Re-enter them after reloading the page. Disconnecting clears the account token and leaves local notes intact. Removing a local copy clears its repository token and downloaded content.

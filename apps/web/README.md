@@ -27,15 +27,17 @@ See the [Simply.com deployment guide](../../docs/WEB_DEPLOYMENT.md) for the auto
 
 Use **Appearance** in the sidebar to choose **System**, **Light**, or **Dark**. System follows changes to your device appearance while GitNote is open. Your choice is saved in this browser and works offline.
 
-1. Choose **Add repository** and enter `owner/repository` or its GitHub HTTPS URL. Public repositories require no account.
-2. For private repositories or sync, open **GitHub account**. Supply a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with access to the selected repositories and **Contents: Read and write** permission. Read-only permission is enough for downloads. Organization approval or branch protection rules may restrict writes.
-3. Optionally load and filter repositories available to your account in the Add Repository dialog.
+1. Choose **Add repository** and enter `owner/repository` or its GitHub HTTPS URL. Public repositories can be downloaded anonymously.
+2. Provide an optional repository token for download and sync. Use a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) with access to the repository and **Contents: Read and write** permission. Read-only permission is enough for downloads. Sync requires a token.
+3. Optionally connect in **GitHub account** to load and select repositories in **Add repository**. GitNote uses the account token for discovery and for repositories without an override.
 4. Browse folders, search the current folder, and create Markdown notes or nested folders. Existing `.md` and `.markdown` files are downloaded completely before a working copy is added.
 5. Write with the formatting toolbar or switch to **Source**. Edits save automatically in IndexedDB. **Changes** shows added/modified notes and their before/after text.
 6. **Sync changes** creates one GitHub commit with all changed notes, the commit message, and author details you supply. Sync does not pull or merge.
 7. Download an individual Markdown file or export all local note paths, bodies, and folders as JSON. Removing a local copy requires confirmation and never deletes the GitHub repository.
 
-Tokens are kept only in memory and must be entered again after a reload. Disconnecting clears the token, but downloaded private notes remain locally until the copy or site data is removed.
+Select the repository name in the header to open **Repository settings** and set, replace, or clear its token, even offline. Clearing a repository token restores account fallback. A rejected token fails the operation with the credential you selected.
+
+Tokens are kept only in memory and must be entered again after a reload. Disconnecting clears the account token. Removing a local copy clears its repository token. Downloaded private notes remain locally until the copy or site data is removed.
 
 ## GitHub token permissions
 

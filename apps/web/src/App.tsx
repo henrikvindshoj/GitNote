@@ -42,37 +42,32 @@ import { loadWorkspaces, removeWorkspace, saveWorkspace } from "./storage";
 import AppearanceSelect from "./AppearanceSelect";
 import NoteEditor, { downloadText } from "./NoteEditor";
 
-type Modal = "account" | "add" | "note" | "folder" | "sync" | "remove" | null;
+type Modal =
+  | "account"
+  | "add"
+  | "repository"
+  | "note"
+  | "folder"
+  | "sync"
+  | "remove"
+  | null;
 const sidebarVisibilityKey = "gitnote-sidebar-visibility";
 
-function HeaderName({
-  kind,
-  name,
-}: {
-  kind: "Repository" | "Branch";
-  name: string;
-}) {
+function BranchName({ name }: { name: string }) {
   const [open, setOpen] = useState(false);
-  const trigger = (
-    <button
-      className="header-name"
-      aria-label={kind === "Branch" ? `Branch: ${name}` : undefined}
-      aria-haspopup="dialog"
-      onClick={() => setOpen(true)}
-    >
-      {kind === "Branch" && <GitBranch size={14} />}
-      <span>{name}</span>
-    </button>
-  );
   return (
     <>
-      {kind === "Repository" ? (
-        <h1 className="repository-name">{trigger}</h1>
-      ) : (
-        trigger
-      )}
+      <button
+        className="header-name"
+        aria-label={`Branch: ${name}`}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <GitBranch size={14} />
+        <span>{name}</span>
+      </button>
       {open && (
-        <Dialog title={kind} close={() => setOpen(false)} busy={false}>
+        <Dialog title="Branch" close={() => setOpen(false)} busy={false}>
           <p className="header-name-value">{name}</p>
         </Dialog>
       )}
@@ -143,6 +138,10 @@ export default function App() {
   const [modal, setModal] = useState<Modal>(null);
   const [token, setToken] = useState("");
   const [tokenInput, setTokenInput] = useState("");
+  const [repositoryTokens, setRepositoryTokens] = useState(
+    () => new Map<string, string>(),
+  );
+  const repositoryTokenInput = useRef<HTMLInputElement>(null);
   const [user, setUser] = useState<GitHubUser | null>(null);
   const [repos, setRepos] = useState<Repository[]>([]);
   const [repoQuery, setRepoQuery] = useState("");
@@ -225,8 +224,29 @@ export default function App() {
   const workspace = workspaces.find((w) => w.id === selected);
   const note = workspace?.notes.find((n) => n.path === notePath);
   const dirty = workspace ? changes(workspace) : [];
-  const client = new GitHubClient(token);
+  const repositoryToken = workspace && repositoryTokens.get(workspace.id);
+  const syncToken = repositoryToken || token;
   const disabled = !!busy || !loaded || !hasLock;
+  const repositoryTokenField = (
+    <label>
+      Repository personal access token
+      <input
+        ref={repositoryTokenInput}
+        type="password"
+        autoComplete="off"
+        required={modal === "repository"}
+        disabled={!!busy}
+      />
+    </label>
+  );
+  function setRepositoryToken(id: string, value: string) {
+    setRepositoryTokens((current) => {
+      const next = new Map(current);
+      if (value) next.set(id, value);
+      else next.delete(id);
+      return next;
+    });
+  }
   function selectWorkspace(id: string) {
     setSelected(id);
     setNotePath("");
@@ -286,6 +306,8 @@ export default function App() {
     setModal(next);
   }
   async function addRepository(input: string) {
+    if (disabled || !online) return;
+    const override = repositoryTokenInput.current?.value.trim() ?? "";
     await run("Downloading repository…", async () => {
       const fullName = repositoryAddress(input);
       if (
@@ -294,8 +316,11 @@ export default function App() {
         )
       )
         throw new Error("This repository is already on this device.");
-      const next = await client.download(fullName);
+      const next = await new GitHubClient(override || token).download(fullName);
+      if (workspaces.some((w) => w.id === next.id))
+        throw new Error("This repository is already on this device.");
       await saveWorkspace(next);
+      if (override) setRepositoryToken(next.id, override);
       setWorkspaces((current) => [...current, next]);
       selectWorkspace(next.id);
       setModal(null);
@@ -442,7 +467,7 @@ export default function App() {
               <small>
                 {user
                   ? "Connected for this session"
-                  : "Connect to sync your notes"}
+                  : "Connect to browse repositories"}
               </small>
             </span>
           </button>
@@ -452,10 +477,17 @@ export default function App() {
         {workspace ? (
           <header className="repository-bar">
             {sidebarToggle}
-            <HeaderName
-              kind="Repository"
-              name={workspace.fullName.split("/")[1]}
-            />
+            <h1 className="repository-name">
+              <button
+                className="header-name"
+                title="Repository settings"
+                aria-haspopup="dialog"
+                disabled={disabled}
+                onClick={() => openModal("repository")}
+              >
+                <span>{workspace.fullName.split("/")[1]}</span>
+              </button>
+            </h1>
             <div className="tabs">
               <button
                 className={pane === "notes" ? "selected" : ""}
@@ -475,7 +507,7 @@ export default function App() {
               </button>
             </div>
             <div className="branch">
-              <HeaderName kind="Branch" name={workspace.branch} />
+              <BranchName name={workspace.branch} />
             </div>
             <button
               className="primary sync-button"
@@ -824,6 +856,7 @@ export default function App() {
             {
               account: "GitHub account",
               add: "Add a repository",
+              repository: "Repository settings",
               note: "New Markdown note",
               folder: "New folder",
               sync: "Sync changes",
@@ -949,6 +982,11 @@ export default function App() {
                     onChange={(e) => setAddress(e.target.value)}
                   />
                 </label>
+                {repositoryTokenField}
+                <p className="muted">
+                  Optional. Use this token for this repository’s download and
+                  sync until the page closes or reloads.
+                </p>
                 <div className="dialog-actions">
                   <button className="primary" disabled={!!busy || !online}>
                     Add repository
@@ -964,7 +1002,9 @@ export default function App() {
                       disabled={!!busy || !online}
                       onClick={() =>
                         void run("Loading repositories…", async () =>
-                          setRepos(await client.repositories()),
+                          setRepos(
+                            await new GitHubClient(token).repositories(),
+                          ),
                         )
                       }
                     >
@@ -992,7 +1032,10 @@ export default function App() {
                               !online ||
                               workspaces.some((w) => w.id === String(r.id))
                             }
-                            onClick={() => void addRepository(r.full_name)}
+                            onClick={() => {
+                              setAddress(r.full_name);
+                              repositoryTokenInput.current?.focus();
+                            }}
                           >
                             <BookOpen size={17} />
                             <span>
@@ -1015,6 +1058,46 @@ export default function App() {
                 )}
               </div>
             </>
+          )}
+          {modal === "repository" && workspace && (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                const override = repositoryTokenInput.current?.value.trim();
+                if (!override) return;
+                setRepositoryToken(workspace.id, override);
+                setModal(null);
+              }}
+            >
+              <p className="header-name-value">{workspace.fullName}</p>
+              <p>
+                {repositoryToken
+                  ? "A repository token is set for this session."
+                  : "This repository uses the account token when one is connected."}
+              </p>
+              {repositoryTokenField}
+              <p className="muted">
+                Changes apply to the next sync. The token is cleared when the
+                page closes or reloads.
+              </p>
+              <div className="dialog-actions">
+                {repositoryToken && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => {
+                      setRepositoryToken(workspace.id, "");
+                      setModal(null);
+                    }}
+                  >
+                    Clear token
+                  </button>
+                )}
+                <button className="primary">
+                  {repositoryToken ? "Replace token" : "Set token"}
+                </button>
+              </div>
+            </form>
           )}
           {(modal === "note" || modal === "folder") && (
             <form onSubmit={createPath}>
@@ -1053,13 +1136,14 @@ export default function App() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                if (disabled || !online || !syncToken || !dirty.length) return;
                 void run("Committing and syncing…", async () => {
                   await writes.current;
                   if (unsaved.current)
                     throw new Error(
                       "Save or export your local edits before syncing.",
                     );
-                  const next = await client.sync(
+                  const next = await new GitHubClient(syncToken).sync(
                     workspace,
                     message,
                     author,
@@ -1080,9 +1164,17 @@ export default function App() {
                 <strong>{workspace.branch}</strong>. Remote changes will never
                 be overwritten.
               </p>
-              {!user && (
+              {!syncToken && (
                 <p className="alert">
-                  Connect your GitHub account before syncing.{" "}
+                  Set a repository token or connect your GitHub account before
+                  syncing.{" "}
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => openModal("repository")}
+                  >
+                    Repository settings
+                  </button>{" "}
                   <button
                     type="button"
                     className="text-button"
@@ -1120,7 +1212,7 @@ export default function App() {
               <div className="dialog-actions">
                 <button
                   className="primary"
-                  disabled={!!busy || !online || !user || !dirty.length}
+                  disabled={disabled || !online || !syncToken || !dirty.length}
                 >
                   <RefreshCw size={16} />
                   Commit and sync
@@ -1156,6 +1248,7 @@ export default function App() {
                     void run("Removing local copy…", async () => {
                       await writes.current;
                       await removeWorkspace(workspace.id);
+                      setRepositoryToken(workspace.id, "");
                       failedSaves.current.delete(workspace.id);
                       unsaved.current = failedSaves.current.size > 0;
                       setSaveStatus(

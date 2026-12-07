@@ -9,6 +9,12 @@ import {
   type Workspace,
 } from "./model";
 const API = "https://api.github.com";
+const errorGuidance: Partial<Record<number, string>> = {
+  401: "GitHub rejected the token. Check that it is valid.",
+  403: "Check token permissions, branch rules, or API rate limits.",
+  404: "Check the repository address, branch, and token access.",
+  422: "GitHub could not apply the request. Check the branch and repository rules.",
+};
 const segment = encodeURIComponent;
 const repoPath = (fullName: string) =>
   `/repos/${repositoryAddress(fullName).split("/").map(segment).join("/")}`;
@@ -32,15 +38,23 @@ export class GitHubClient {
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
+      cache: "no-store",
+      redirect: this.token ? "error" : "follow",
       signal: AbortSignal.timeout(60_000),
+    }).catch(() => {
+      throw new Error(
+        "Could not complete the GitHub request. Check your connection, repository address, and token.",
+      );
     });
     if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
+      const guidance = errorGuidance[response.status];
       throw new Error(
-        `GitHub ${response.status}: ${error.message || response.statusText}${response.status === 403 ? " Check token permissions, branch rules, or API rate limits." : ""}`,
+        `GitHub ${response.status}.${guidance ? ` ${guidance}` : ""}`,
       );
     }
-    return response.json() as Promise<T>;
+    return response.json().catch(() => {
+      throw new Error("GitHub returned an invalid response.");
+    }) as Promise<T>;
   }
   user() {
     return this.request<GitHubUser>("/user");
@@ -132,7 +146,9 @@ export class GitHubClient {
     email: string,
   ): Promise<Workspace> {
     if (!this.token)
-      throw new Error("Connect your GitHub account before syncing.");
+      throw new Error(
+        "Set a repository token or connect your GitHub account before syncing.",
+      );
     if (
       !message.trim() ||
       !name.trim() ||
