@@ -56,6 +56,8 @@ type Modal =
   | "remove"
   | null;
 const sidebarVisibilityKey = "gitnote-sidebar-visibility";
+const exportUnsavedEdits =
+  "Download or export any unsaved edits before closing or reloading this tab.";
 
 function BranchName({ name }: { name: string }) {
   const [open, setOpen] = useState(false);
@@ -405,7 +407,7 @@ export default function App() {
       await writes.current;
       if (failedSaves.current.has(next.id))
         throw new Error(
-          "Could not save the verified repository address. Your edits remain on this device.",
+          `Could not save the verified repository address. ${exportUnsavedEdits}`,
         );
     }
     return githubAddressReused;
@@ -439,9 +441,7 @@ export default function App() {
         failedSaves.current.add(next.id);
         for (const copy of markedCopies) failedSaves.current.add(copy.id);
         setSaveStatus("Not saved — export your notes");
-        setError(
-          "Could not save to browser storage. Your edits remain on screen. Download or export them before closing this tab.",
-        );
+        setError(`Could not save to browser storage. ${exportUnsavedEdits}`);
       }
     });
   }

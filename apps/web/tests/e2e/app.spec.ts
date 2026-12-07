@@ -1148,6 +1148,83 @@ for (const removedId of [1, 2]) {
   });
 }
 
+test("keeps a legacy reused address hidden after offline removal and reload", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "Add your first repository" }),
+  ).toBeEnabled();
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open("gitnote-web");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const tx = db.transaction("workspaces", "readwrite");
+        const store = tx.objectStore("workspaces");
+        for (const [id, fullName] of [
+          ["1", "writer/notes"],
+          ["2", "Writer/Notes"],
+        ]) {
+          store.put({
+            id,
+            fullName,
+            branch: "main",
+            head: "head",
+            tree: "tree",
+            entries: [],
+            notes: [
+              {
+                path: "README.md",
+                content: "# Pending in " + id,
+                base: "# Original",
+              },
+            ],
+            directories: [],
+            updatedAt: "",
+          });
+        }
+        tx.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        tx.onabort = () => reject(tx.error);
+      };
+    });
+  });
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText("Offline · keep writing")).toBeVisible();
+  const sidebar = page.getByRole("navigation", { name: "Repositories" });
+  const removed = sidebar.getByRole("button", { name: /\bID 1\b/ });
+  const remaining = sidebar.getByRole("button", { name: /\bID 2\b/ });
+  const link = page.getByRole("link", { name: "View on GitHub" });
+  await expect(removed).toBeVisible();
+  await expect(remaining).toBeVisible();
+  await expect(link).toHaveCount(0);
+
+  await removed.click();
+  await page.getByRole("button", { name: "Remove local copy" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Remove local copy" })
+    .click();
+  await expect(removed).toHaveCount(0);
+  await expect(link).toHaveCount(0);
+  await page.reload();
+  await expect(remaining).toBeVisible();
+  await expect(removed).toHaveCount(0);
+  await expect(link).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Changes 1" })).toBeVisible();
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Note content" }),
+  ).toContainText("Pending in 2");
+});
+
 test("rejects a stale discovery selection before downloading repository contents", async ({
   page,
 }) => {
@@ -2167,6 +2244,39 @@ test("reports failed persistence without claiming edits were saved", async ({
   await expect(page.getByLabel("Markdown source")).toHaveValue(
     "# Still in memory",
   );
+});
+
+test("keeps the export warning when Add cannot save verified address reuse", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  await page.route("https://api.github.com/repos/writer/notes", (route) =>
+    route.fulfill({
+      json: { id: 2, full_name: "Writer/Notes", default_branch: "main" },
+    }),
+  );
+  await page.evaluate(() => {
+    IDBObjectStore.prototype.put = function () {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    };
+  });
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  const edit = "# Still in memory";
+  await page.getByLabel("Markdown source").fill(edit);
+  await expect(page.getByText("Not saved — export your notes")).toBeVisible();
+
+  await page.getByLabel("Add repository", { exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Repository address").fill("writer/notes");
+  await dialog.getByRole("button", { name: "Add repository" }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Could not save the verified repository address. Download or export any unsaved edits before closing or reloading this tab.",
+  );
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await expect(page.getByLabel("Markdown source")).toHaveValue(edit);
+  await expect(page.getByText("Not saved — export your notes")).toBeVisible();
 });
 
 test("prevents a second tab from overwriting the working copy", async ({
