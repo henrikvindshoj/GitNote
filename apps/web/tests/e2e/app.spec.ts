@@ -682,6 +682,64 @@ test("rejects a stale discovery selection before downloading repository contents
   ).toBeVisible();
 });
 
+test("preserves a discovered repository's exact name and ID for its token", async ({
+  page,
+}) => {
+  const repository = "writer/notes.git";
+  const token = "test-token-not-real";
+  await mockGitHub(page, true, repository);
+  let metadataId = 2;
+  const metadataPath = `/repos/${repository}`;
+  const requests: { path: string; authorization?: string }[] = [];
+  await page.route(
+    /https:\/\/api\.github\.com\/(repos|repositories)\//,
+    async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      requests.push({ path, authorization: request.headers().authorization });
+      if (path !== metadataPath) return route.fallback();
+      await route.fulfill({
+        json: { id: metadataId, full_name: repository, default_branch: "main" },
+      });
+    },
+  );
+
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "GitHub account", exact: true })
+    .click();
+  await page
+    .getByLabel("Personal access token", { exact: true })
+    .fill("test-account-token");
+  await page.getByRole("button", { name: "Connect account" }).click();
+  await page.getByRole("button", { name: "Add your first repository" }).click();
+  await page.getByRole("button", { name: "Load repositories" }).click();
+  const result = page.getByRole("button", { name: `${repository} Private` });
+  await result.click();
+  await expect(result).toHaveAttribute("aria-pressed", "true");
+  await page.getByLabel("Repository personal access token").fill(token);
+  const dialog = page.getByRole("dialog");
+  const submit = dialog.getByRole("button", {
+    name: "Add repository",
+    exact: true,
+  });
+  await submit.click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "A different repository now uses this address",
+  );
+  const expectedMetadataRequest = {
+    path: metadataPath,
+    authorization: `Bearer ${token}`,
+  };
+  expect(requests).toEqual([expectedMetadataRequest]);
+
+  metadataId = 1;
+  await submit.click();
+  await expect(page.getByRole("heading", { name: "notes.git" })).toBeVisible();
+  expect(requests[1]).toEqual(expectedMetadataRequest);
+  expect(requests[2]?.path).toBe("/repositories/1/git/ref/heads/main");
+});
+
 test("keeps Add repository and its token draft open during a rejected download", async ({
   page,
 }) => {

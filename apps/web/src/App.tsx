@@ -34,6 +34,7 @@ import {
   fileName,
   parentPath,
   repositoryAddress,
+  validateRepositoryFullName,
   type GitHubUser,
   type Repository,
   type RepositoryFullName,
@@ -241,7 +242,12 @@ export default function App() {
   let fullName: RepositoryFullName | undefined;
   let addressError: unknown;
   try {
-    fullName = repositoryAddress(address);
+    fullName =
+      discoveredRepository &&
+      address.trim().toLowerCase() ===
+        discoveredRepository.full_name.toLowerCase()
+        ? validateRepositoryFullName(discoveredRepository.full_name)
+        : repositoryAddress(address);
   } catch (cause) {
     addressError = cause;
   }
