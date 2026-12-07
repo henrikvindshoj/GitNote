@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { GitHubClient } from "../src/github";
-import type { Workspace } from "../src/model";
+import { repositoryAddress, type Workspace } from "../src/model";
 const workspace: Workspace = {
   id: "1",
   fullName: "writer/notes",
@@ -218,7 +218,7 @@ describe("GitHub integration", () => {
       { truncated: false, tree: [] },
     ]).mockImplementationOnce(renamedMetadata("writer/new-notes"));
     const result = await new GitHubClient("token", fetch).download(
-      "writer/old-notes",
+      repositoryAddress("writer/old-notes"),
       repository.id,
     );
     expect(result.fullName).toBe("writer/new-notes");
@@ -235,9 +235,32 @@ describe("GitHub integration", () => {
   it("rejects a reused repository address before reading any Git content", async () => {
     const fetch = transport([{ ...repository, id: 2 }]);
     await expect(
-      new GitHubClient("token", fetch).download(repository.full_name, 1),
+      new GitHubClient("token", fetch).download(
+        repositoryAddress(repository.full_name),
+        1,
+      ),
     ).rejects.toThrow("A different repository now uses this address");
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it("uses the parsed repository name exactly for authenticated downloads", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({}, { status: 404 }),
+    );
+    const fullName = repositoryAddress(
+      "https://github.com/writer/notes.git.git",
+    );
+    expect(fullName).toBe("writer/notes.git");
+    await expect(
+      new GitHubClient("repository-token", fetch).download(fullName),
+    ).rejects.toThrow("GitHub 404");
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://api.github.com/repos/writer/notes.git",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: "Bearer repository-token",
+        }),
+      }),
+    );
   });
   it("requires authentication and valid author data before writing", async () => {
     const fetch = transport([]);
@@ -271,7 +294,9 @@ describe("GitHub integration", () => {
       },
       { encoding: "base64", content: Buffer.from(original).toString("base64") },
     ]);
-    const result = await new GitHubClient("", fetch).download("writer/notes");
+    const result = await new GitHubClient("", fetch).download(
+      repositoryAddress("writer/notes"),
+    );
     expect(result.notes).toEqual([
       { path: "README.md", content: original, base: original },
     ]);
@@ -287,7 +312,7 @@ describe("GitHub integration", () => {
       { truncated: true, tree: [] },
     ]);
     await expect(
-      new GitHubClient("", fetch).download("writer/notes"),
+      new GitHubClient("", fetch).download(repositoryAddress("writer/notes")),
     ).rejects.toThrow("too large");
   });
   it.each([401, 403, 404])(
@@ -298,7 +323,9 @@ describe("GitHub integration", () => {
         Response.json({ message: `Rejected ${token}` }, { status }),
       );
       await expect(
-        new GitHubClient(token, fetch).download("writer/notes"),
+        new GitHubClient(token, fetch).download(
+          repositoryAddress("writer/notes"),
+        ),
       ).rejects.toThrow(new RegExp(`^GitHub ${status}\\. (?!.*${token})`));
       expect(fetch).toHaveBeenCalledTimes(1);
     },

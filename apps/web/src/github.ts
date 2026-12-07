@@ -1,10 +1,11 @@
 import {
   changes,
   isMarkdown,
-  repositoryAddress,
+  validateRepositoryFullName,
   visiblePath,
   type GitHubUser,
   type Repository,
+  type RepositoryFullName,
   type TreeEntry,
   type Workspace,
 } from "./model";
@@ -16,8 +17,6 @@ const errorGuidance: Partial<Record<number, string>> = {
   422: "GitHub could not apply the request. Check the branch and repository rules.",
 };
 const segment = encodeURIComponent;
-const repoPath = (fullName: string) =>
-  `/repos/${repositoryAddress(fullName).split("/").map(segment).join("/")}`;
 
 export class GitHubRequestError extends Error {
   constructor(readonly status: number) {
@@ -75,11 +74,15 @@ export class GitHubClient {
       if (batch.length < 100) return repositories;
     }
   }
-  private repository(address: string) {
-    return this.request<Repository>(repoPath(address), "GET", undefined, true);
+  private repository(fullName: RepositoryFullName) {
+    const path = `/repos/${fullName.split("/").map(segment).join("/")}`;
+    return this.request<Repository>(path, "GET", undefined, true);
   }
-  async download(address: string, expectedId?: number): Promise<Workspace> {
-    const repository = await this.repository(address);
+  async download(
+    fullName: RepositoryFullName,
+    expectedId?: number,
+  ): Promise<Workspace> {
+    const repository = await this.repository(fullName);
     if (expectedId !== undefined && repository.id !== expectedId)
       throw new Error(
         "A different repository now uses this address. Reload the repository list and select the intended repository.",
@@ -170,7 +173,9 @@ export class GitHubClient {
       throw new Error("Enter a commit message, author name, and valid email.");
     const changed = changes(workspace);
     if (!changed.length) return workspace;
-    const repository = await this.repository(workspace.fullName);
+    const repository = await this.repository(
+      validateRepositoryFullName(workspace.fullName),
+    );
     if (String(repository.id) !== workspace.id)
       throw new Error(
         "A different repository now uses this address. Your edits are safe locally. Export them before adding a fresh copy.",

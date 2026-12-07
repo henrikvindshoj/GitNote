@@ -36,6 +36,7 @@ import {
   repositoryAddress,
   type GitHubUser,
   type Repository,
+  type RepositoryFullName,
   type Workspace,
 } from "./model";
 import { GitHubClient, GitHubRequestError } from "./github";
@@ -237,12 +238,14 @@ export default function App() {
   const syncToken = repositoryToken || token;
   const errorMessage = error instanceof Error ? error.message : error;
   const disabled = !!busy || !loaded || !hasLock;
-  let normalizedAddress = "";
+  let fullName: RepositoryFullName | undefined;
+  let addressError: unknown;
   try {
-    normalizedAddress = repositoryAddress(address).toLowerCase();
-  } catch {
-    // The address may be incomplete while the user is editing it.
+    fullName = repositoryAddress(address);
+  } catch (cause) {
+    addressError = cause;
   }
+  const normalizedAddress = fullName?.toLowerCase() ?? "";
   const selectedRepositoryId =
     discoveredRepository?.full_name.toLowerCase() === normalizedAddress
       ? discoveredRepository.id
@@ -363,11 +366,9 @@ export default function App() {
     if (disabled || !online || tokenDestinationChanged) return;
     const override = addToken?.value.trim() ?? "";
     await run("Downloading repository…", async () => {
-      const fullName = repositoryAddress(address);
+      if (!fullName) throw addressError;
       if (
-        workspaces.some(
-          (w) => w.fullName.toLowerCase() === fullName.toLowerCase(),
-        )
+        workspaces.some((w) => w.fullName.toLowerCase() === normalizedAddress)
       )
         throw new Error("This repository is already on this device.");
       const next = await new GitHubClient(override || token).download(
@@ -1164,6 +1165,7 @@ export default function App() {
                 ) : (
                   <button
                     className="text-button"
+                    disabled={!!busy}
                     onClick={() => openModal("account")}
                   >
                     Connect an account to find private repositories{" "}

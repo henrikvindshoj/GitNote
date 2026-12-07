@@ -682,21 +682,75 @@ test("rejects a stale discovery selection before downloading repository contents
   ).toBeVisible();
 });
 
+test("keeps Add repository and its token draft open during a rejected download", async ({
+  page,
+}) => {
+  let releaseDownload!: () => void;
+  const pendingDownload = new Promise<void>((resolve) => {
+    releaseDownload = resolve;
+  });
+  const rejectedToken = "test-rejected-token";
+  await mockGitHub(page, true);
+  await page.route(
+    "https://api.github.com/repos/writer/notes",
+    async (route) => {
+      if (route.request().headers().authorization !== `Bearer ${rejectedToken}`)
+        return route.fallback();
+      await pendingDownload;
+      await route.fulfill({ status: 404, json: { message: rejectedToken } });
+    },
+  );
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Add your first repository" }).click();
+  const dialog = page.getByRole("dialog");
+  const tokenInput = dialog.getByLabel("Repository personal access token");
+  const connect = dialog.getByRole("button", {
+    name: "Connect an account to find private repositories",
+  });
+  const submit = dialog.getByRole("button", {
+    name: "Add repository",
+    exact: true,
+  });
+  await dialog.getByLabel("Repository address").fill("writer/notes");
+  await tokenInput.fill(rejectedToken);
+  await expect(connect).toBeEnabled();
+  await submit.click();
+  try {
+    await expect(connect).toBeDisabled();
+    await expect(dialog).toHaveAccessibleName("Add a repository");
+  } finally {
+    releaseDownload();
+  }
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("GitHub 404");
+  await expect(alert).not.toContainText(rejectedToken);
+  await expect(tokenInput).toHaveValue(rejectedToken);
+  await expect(connect).toBeEnabled();
+  await tokenInput.fill("test-token-not-real");
+  await submit.click();
+  await expect(page.getByRole("button", { name: /README.md/ })).toBeVisible();
+});
+
 test("keeps private notes and pending edits offline after repository tokens are cleared by reload", async ({
   page,
   context,
 }) => {
-  const writes = await mockGitHub(page, true);
+  const writes = await mockGitHub(page, true, "writer/notes.git");
   await page.goto("/");
   await page.getByRole("button", { name: "Add your first repository" }).click();
-  await page.getByLabel("Repository address").fill("writer/notes");
+  const address = page.getByLabel("Repository address");
+  await address.fill("writer/notes.git.git");
   await page
     .getByLabel("Repository personal access token")
     .fill("test-token-not-real");
-  await page
+  const submit = page
     .getByRole("dialog")
-    .getByRole("button", { name: "Add repository", exact: true })
-    .click();
+    .getByRole("button", { name: "Add repository", exact: true });
+  await address.fill("writer/notes");
+  await expect(submit).toBeDisabled();
+  await address.fill("https://github.com/writer/notes.git.git");
+  await submit.click();
   await expect(page.getByRole("button", { name: /README.md/ })).toBeVisible();
   await page.getByRole("button", { name: /README.md/ }).click();
   await page.getByRole("button", { name: "Source", exact: true }).click();

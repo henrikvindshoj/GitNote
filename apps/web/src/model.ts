@@ -41,19 +41,28 @@ export const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 export const visiblePath = (path: string) =>
   path.split("/").every((part) => !part.startsWith("."));
 
-export function repositoryAddress(input: string): string {
-  const value = input
-    .trim()
-    .replace(/^https:\/\/github\.com\//, "")
-    .replace(/\/+$/, "")
-    .replace(/\.git$/, "");
+export type RepositoryFullName = string & {
+  readonly repositoryFullName: unique symbol;
+};
+
+export function validateRepositoryFullName(value: string): RepositoryFullName {
   if (
     !/^[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+$/.test(value) ||
     value.split("/").some((p) => p === "." || p === "..")
   ) {
     throw new Error("Use owner/repository or a GitHub HTTPS repository URL.");
   }
-  return value;
+  return value as RepositoryFullName;
+}
+
+export function repositoryAddress(input: string): RepositoryFullName {
+  return validateRepositoryFullName(
+    input
+      .trim()
+      .replace(/^https:\/\/github\.com\//, "")
+      .replace(/\/+$/, "")
+      .replace(/\.git$/, ""),
+  );
 }
 
 export function safePath(input: string, markdown = false): string {
