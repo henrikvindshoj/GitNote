@@ -552,7 +552,7 @@ test("keeps private notes and pending edits offline after repository tokens are 
   page,
   context,
 }) => {
-  await mockGitHub(page, true);
+  const writes = await mockGitHub(page, true);
   await page.goto("/");
   await page.getByRole("button", { name: "Add your first repository" }).click();
   await page.getByLabel("Repository address").fill("writer/notes");
@@ -564,6 +564,15 @@ test("keeps private notes and pending edits offline after repository tokens are 
     .getByRole("button", { name: "Add repository", exact: true })
     .click();
   await expect(page.getByRole("button", { name: /README.md/ })).toBeVisible();
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await page.getByLabel("Markdown source").fill("# Synced without an account");
+  await page.getByRole("button", { name: "Sync changes", exact: true }).click();
+  await page.getByLabel("Author name").fill("Writer");
+  await page.getByLabel("Author email").fill("writer@example.com");
+  await page.getByRole("button", { name: "Commit and sync" }).click();
+  await expect(page.getByText("Synced 1 note to GitHub.")).toBeVisible();
+  expect(writes.map(({ method }) => method)).toEqual(["POST", "POST", "PATCH"]);
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
   });
