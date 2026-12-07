@@ -1,8 +1,10 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
+  type ChangeEvent,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -29,50 +31,56 @@ import {
 } from "lucide-react";
 import {
   addPath,
+  AmbiguousRepositoryAddressError,
   changes,
   fileName,
   parentPath,
   repositoryAddress,
   type GitHubUser,
   type Repository,
+  type RepositoryFullName,
   type Workspace,
 } from "./model";
-import { GitHubClient } from "./github";
+import { GitHubClient, GitHubRequestError } from "./github";
 import { loadWorkspaces, removeWorkspace, saveWorkspace } from "./storage";
 import AppearanceSelect from "./AppearanceSelect";
 import NoteEditor, { downloadText } from "./NoteEditor";
 
-type Modal = "account" | "add" | "note" | "folder" | "sync" | "remove" | null;
+type Modal =
+  | "account"
+  | "add"
+  | "repository"
+  | "note"
+  | "folder"
+  | "sync"
+  | "remove"
+  | null;
 const sidebarVisibilityKey = "gitnote-sidebar-visibility";
+const exportUnsavedEdits =
+  "Download or export any unsaved edits before closing or reloading this tab.";
 
-function HeaderName({
-  kind,
-  name,
-}: {
-  kind: "Repository" | "Branch";
-  name: string;
-}) {
+function BranchName({ name }: { name: string }) {
   const [open, setOpen] = useState(false);
-  const trigger = (
-    <button
-      className="header-name"
-      aria-label={kind === "Branch" ? `Branch: ${name}` : undefined}
-      aria-haspopup="dialog"
-      onClick={() => setOpen(true)}
-    >
-      {kind === "Branch" && <GitBranch size={14} />}
-      <span>{name}</span>
-    </button>
-  );
   return (
     <>
-      {kind === "Repository" ? (
-        <h1 className="repository-name">{trigger}</h1>
-      ) : (
-        trigger
-      )}
+      <button
+        className="header-name"
+        aria-label={`Branch: ${name}`}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <GitBranch size={14} />
+        <span>{name}</span>
+      </button>
       {open && (
-        <Dialog title={kind} close={() => setOpen(false)} busy={false}>
+        <Dialog
+          title="Branch"
+          close={(dialog) => {
+            dialog?.close();
+            setOpen(false);
+          }}
+          busy={false}
+        >
           <p className="header-name-value">{name}</p>
         </Dialog>
       )}
@@ -85,11 +93,13 @@ function Dialog({
   children,
   close,
   busy,
+  status,
 }: {
   title: string;
   children: ReactNode;
-  close: () => void;
+  close: (dialog: HTMLDialogElement | null) => void;
   busy: boolean;
+  status?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -97,8 +107,7 @@ function Dialog({
     ref.current?.showModal();
   }, []);
   function dismiss() {
-    ref.current?.close();
-    close();
+    close(ref.current);
   }
   return (
     <dialog
@@ -109,18 +118,30 @@ function Dialog({
         if (!busy) dismiss();
       }}
     >
-      <div className="dialog-heading">
-        <h2 id={titleId}>{title}</h2>
-        <button
-          aria-label="Close dialog"
-          className="icon-button"
-          disabled={busy}
-          onClick={dismiss}
-        >
-          <X size={20} />
-        </button>
+      <div className="dialog-header">
+        <div className="dialog-heading">
+          <h2 id={titleId}>{title}</h2>
+          <button
+            aria-label="Close dialog"
+            className="icon-button"
+            disabled={busy}
+            onClick={dismiss}
+          >
+            <X size={20} />
+          </button>
+        </div>
+        {status !== undefined && (
+          <div role="status" className={status ? "busy" : undefined}>
+            {status && (
+              <>
+                <RefreshCw aria-hidden="true" className="spin" size={15} />
+                {status}
+              </>
+            )}
+          </div>
+        )}
       </div>
-      {children}
+      <div className="dialog-body">{children}</div>
     </dialog>
   );
 }
@@ -143,16 +164,32 @@ export default function App() {
   const [modal, setModal] = useState<Modal>(null);
   const [token, setToken] = useState("");
   const [tokenInput, setTokenInput] = useState("");
+  const [repositoryTokens, setRepositoryTokens] = useState(
+    () => new Map<string, string>(),
+  );
+  const repositoryTokenInput = useRef<HTMLInputElement>(null);
+  const [repositoryTokenError, setRepositoryTokenError] = useState(false);
+  const repositoryAddressInput = useRef<HTMLInputElement>(null);
+  const dialogError = useRef<HTMLDivElement>(null);
   const [user, setUser] = useState<GitHubUser | null>(null);
-  const [repos, setRepos] = useState<Repository[]>([]);
+  const [repos, setRepos] = useState<Repository[]>();
   const [repoQuery, setRepoQuery] = useState("");
   const [address, setAddress] = useState("");
+  const [addRepositories, setAddRepositories] = useState(
+    () => new Map<string, { name: string; ids: number[] }>(),
+  );
+  const [discoverySelection, setDiscoverySelection] = useState<number>();
+  const [addToken, setAddToken] = useState<{
+    value: string;
+    address: RepositoryFullName;
+    repositoryId?: number;
+  }>();
   const [newPath, setNewPath] = useState("");
   const [message, setMessage] = useState("Update notes");
   const [author, setAuthor] = useState("");
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | Error>("");
   const [notice, setNotice] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
@@ -162,6 +199,13 @@ export default function App() {
   const unsaved = useRef(false);
   const failedSaves = useRef(new Set<string>());
   const [hasLock, setHasLock] = useState(false);
+  const filteredRepos = repos?.filter((repository) =>
+    repository.full_name.toLowerCase().includes(repoQuery.toLowerCase()),
+  );
+  useLayoutEffect(() => {
+    const body = dialogError.current?.closest(".dialog-body");
+    if (error && body) body.scrollTop = 0;
+  }, [modal, error]);
   useEffect(() => {
     let active = true;
     let release: (() => void) | undefined;
@@ -223,10 +267,109 @@ export default function App() {
     };
   }, []);
   const workspace = workspaces.find((w) => w.id === selected);
+  const reusedAddress = (copy: Workspace) =>
+    copy.githubAddressReused ||
+    workspaces.some(
+      (w) =>
+        w.id !== copy.id &&
+        w.fullName.toLowerCase() === copy.fullName.toLowerCase(),
+    );
+  const workspaceLabel =
+    workspace && reusedAddress(workspace)
+      ? `${workspace.fullName} (ID ${workspace.id})`
+      : workspace?.fullName;
   const note = workspace?.notes.find((n) => n.path === notePath);
   const dirty = workspace ? changes(workspace) : [];
-  const client = new GitHubClient(token);
+  const repositoryToken = workspace && repositoryTokens.get(workspace.id);
+  const syncToken = repositoryToken || token;
+  const errorMessage = error instanceof Error ? error.message : error;
   const disabled = !!busy || !loaded || !hasLock;
+  let fullName: RepositoryFullName | undefined;
+  let addressError: unknown;
+  try {
+    fullName = repositoryAddress(
+      address,
+      ...Array.from(addRepositories.values(), ({ name }) => name),
+    );
+  } catch (cause) {
+    addressError = cause;
+  }
+  const normalizedAddress = fullName?.toLowerCase() ?? "";
+  const knownIds = addRepositories.get(normalizedAddress)?.ids ?? [];
+  const ambiguityMessage =
+    addressError instanceof AmbiguousRepositoryAddressError
+      ? addressError.message
+      : discoverySelection === undefined && knownIds.length > 1
+        ? "This address has identified different repositories. Reselect the intended repository from the list or enter another address for it."
+        : "";
+  const matchesTokenAddress =
+    addToken?.address.toLowerCase() === normalizedAddress;
+  const expectedRepositoryId =
+    discoverySelection ?? (knownIds.length === 1 ? knownIds[0] : undefined);
+  const matchesTokenRepository =
+    addToken?.repositoryId !== undefined &&
+    addToken.repositoryId === expectedRepositoryId;
+  const tokenDestinationChanged =
+    addToken &&
+    !matchesTokenRepository &&
+    (!matchesTokenAddress || addToken.repositoryId !== undefined);
+  const repositoryTokenField = (
+    <label>
+      Repository personal access token
+      <input
+        ref={repositoryTokenInput}
+        type="password"
+        autoComplete="off"
+        autoFocus={modal === "repository"}
+        required={modal === "repository"}
+        disabled={
+          !!busy ||
+          (modal === "add" &&
+            (!normalizedAddress || !!ambiguityMessage) &&
+            !addToken)
+        }
+        readOnly={
+          modal === "add" && (!!ambiguityMessage || tokenDestinationChanged)
+        }
+        aria-describedby={
+          modal === "add"
+            ? "add-token-hint add-token-status"
+            : repositoryTokenError
+              ? "repository-token-error"
+              : undefined
+        }
+        aria-invalid={
+          (modal === "repository" && repositoryTokenError) || undefined
+        }
+        onChange={() => setRepositoryTokenError(false)}
+        {...(modal === "add" && {
+          value: addToken?.value ?? "",
+          onChange: (event: ChangeEvent<HTMLInputElement>) => {
+            const value = event.target.value;
+            if (value && fullName && !addRepositories.has(normalizedAddress))
+              rememberAddRepository(fullName);
+            setAddToken(
+              value && fullName
+                ? {
+                    value,
+                    address: fullName,
+                    repositoryId: expectedRepositoryId,
+                  }
+                : undefined,
+            );
+          },
+        })}
+      />
+    </label>
+  );
+  function setRepositoryToken(id: string, value: string) {
+    setRepositoryTokens((current) => {
+      const next = new Map(current);
+      if (value) next.set(id, value);
+      else next.delete(id);
+      return next;
+    });
+  }
   function selectWorkspace(id: string) {
     setSelected(id);
     setNotePath("");
@@ -234,19 +377,58 @@ export default function App() {
     setQuery("");
     setPane("notes");
   }
-  function updateWorkspace(next: Workspace) {
+  async function persistVerifiedRepository(repository: Repository) {
+    const id = String(repository.id);
+    const existing = workspaces.find((w) => w.id === id);
+    const matchingCopies = workspaces.filter(
+      (w) =>
+        w.id !== id &&
+        w.fullName.toLowerCase() === repository.full_name.toLowerCase(),
+    );
+    const githubAddressReused =
+      matchingCopies.length > 0 || existing?.githubAddressReused === true;
+    const updates = matchingCopies
+      .filter((w) => !w.githubAddressReused || failedSaves.current.has(w.id))
+      .map((w) => ({ ...w, githubAddressReused: true }));
+    if (
+      existing &&
+      (existing.fullName !== repository.full_name ||
+        (existing.githubAddressReused === true) !== githubAddressReused ||
+        failedSaves.current.has(id))
+    )
+      updates.unshift({
+        ...existing,
+        fullName: repository.full_name,
+        githubAddressReused,
+      });
+    const [next, ...relatedCopies] = updates;
+    if (next) {
+      updateWorkspace(next, relatedCopies);
+      await writes.current;
+      if (failedSaves.current.has(next.id))
+        throw new Error(
+          `Could not save the verified repository address. ${exportUnsavedEdits}`,
+        );
+    }
+    return githubAddressReused;
+  }
+  function updateWorkspace(next: Workspace, markedCopies: Workspace[] = []) {
     setWorkspaces((current) =>
-      [...current.filter((w) => w.id !== next.id), next].sort((a, b) =>
-        a.fullName.localeCompare(b.fullName),
-      ),
+      [
+        ...current
+          .filter((w) => w.id !== next.id)
+          .map((w) => markedCopies.find((copy) => copy.id === w.id) ?? w),
+        next,
+      ].sort((a, b) => a.fullName.localeCompare(b.fullName)),
     );
     const version = ++revision.current;
     unsaved.current = true;
     setSaveStatus("Saving…");
     writes.current = writes.current.then(async () => {
       try {
-        await saveWorkspace(next);
+        await saveWorkspace(next, markedCopies);
         failedSaves.current.delete(next.id);
+        for (const copy of markedCopies) failedSaves.current.delete(copy.id);
         if (version === revision.current) {
           unsaved.current = failedSaves.current.size > 0;
           setSaveStatus(
@@ -257,10 +439,9 @@ export default function App() {
         }
       } catch {
         failedSaves.current.add(next.id);
+        for (const copy of markedCopies) failedSaves.current.add(copy.id);
         setSaveStatus("Not saved — export your notes");
-        setError(
-          "Could not save to browser storage. Your edits remain on screen. Download or export them before closing this tab.",
-        );
+        setError(`Could not save to browser storage. ${exportUnsavedEdits}`);
       }
     });
   }
@@ -273,33 +454,77 @@ export default function App() {
     } catch (cause) {
       setError(
         cause instanceof Error
-          ? cause.message
+          ? cause
           : "Something went wrong. Please try again.",
       );
     } finally {
       setBusy("");
     }
   }
+  function clearAddDraft() {
+    setAddress("");
+    setAddRepositories(new Map());
+    setDiscoverySelection(undefined);
+    setAddToken(undefined);
+  }
+  function rememberAddRepository(address: string, repository?: Repository) {
+    setAddRepositories((current) => {
+      const next = new Map(current);
+      for (const name of [address, repository?.full_name]) {
+        if (!name) continue;
+        const key = name.toLowerCase();
+        const ids = next.get(key)?.ids ?? [];
+        next.set(key, {
+          name,
+          ids:
+            repository && !ids.includes(repository.id)
+              ? [...ids, repository.id]
+              : ids,
+        });
+      }
+      return next;
+    });
+  }
   function openModal(next: Modal) {
     setError("");
     setNewPath("");
+    setRepositoryTokenError(false);
+    if (modal === "add") clearAddDraft();
     setModal(next);
   }
-  async function addRepository(input: string) {
+  function closeModal(dialog: HTMLDialogElement | null) {
+    dialog?.close();
+    if (modal === "add") clearAddDraft();
+    setModal(null);
+    setError("");
+  }
+  async function addRepository() {
+    if (disabled || !online || ambiguityMessage || tokenDestinationChanged)
+      return;
+    const override = addToken?.value.trim() ?? "";
     await run("Downloading repository…", async () => {
-      const fullName = repositoryAddress(input);
-      if (
-        workspaces.some(
-          (w) => w.fullName.toLowerCase() === fullName.toLowerCase(),
-        )
-      )
-        throw new Error("This repository is already on this device.");
-      const next = await client.download(fullName);
+      if (!fullName) throw addressError;
+      let githubAddressReused = false;
+      const downloaded = await new GitHubClient(override || token).download(
+        fullName,
+        expectedRepositoryId,
+        async (repository) => {
+          rememberAddRepository(fullName, repository);
+          if (addToken && addToken.repositoryId === undefined)
+            setAddToken({ ...addToken, repositoryId: repository.id });
+          githubAddressReused = await persistVerifiedRepository(repository);
+          if (workspaces.some((w) => w.id === String(repository.id)))
+            throw new Error("This repository is already on this device.");
+        },
+      );
+      const next = { ...downloaded, githubAddressReused };
+      await writes.current;
       await saveWorkspace(next);
+      if (override) setRepositoryToken(next.id, override);
       setWorkspaces((current) => [...current, next]);
       selectWorkspace(next.id);
       setModal(null);
-      setAddress("");
+      clearAddDraft();
     });
   }
   function createPath(event: FormEvent) {
@@ -395,6 +620,9 @@ export default function App() {
               <span>
                 <strong>{w.fullName.split("/")[1]}</strong>
                 <small>{w.fullName.split("/")[0]}</small>
+                {reusedAddress(w) && (
+                  <small className="workspace-id">ID {w.id}</small>
+                )}
               </span>
               {changes(w).length > 0 && (
                 <span className="badge">{changes(w).length}</span>
@@ -442,7 +670,7 @@ export default function App() {
               <small>
                 {user
                   ? "Connected for this session"
-                  : "Connect to sync your notes"}
+                  : "Connect to browse repositories"}
               </small>
             </span>
           </button>
@@ -452,10 +680,19 @@ export default function App() {
         {workspace ? (
           <header className="repository-bar">
             {sidebarToggle}
-            <HeaderName
-              kind="Repository"
-              name={workspace.fullName.split("/")[1]}
-            />
+            <h1 className="repository-name">
+              {workspace.fullName.split("/")[1]}
+            </h1>
+            <button
+              className="icon-button"
+              title="Repository settings"
+              aria-label="Repository settings"
+              aria-haspopup="dialog"
+              disabled={disabled}
+              onClick={() => openModal("repository")}
+            >
+              <Settings size={17} aria-hidden="true" />
+            </button>
             <div className="tabs">
               <button
                 className={pane === "notes" ? "selected" : ""}
@@ -475,7 +712,7 @@ export default function App() {
               </button>
             </div>
             <div className="branch">
-              <HeaderName kind="Branch" name={workspace.branch} />
+              <BranchName name={workspace.branch} />
             </div>
             <button
               className="primary sync-button"
@@ -532,9 +769,9 @@ export default function App() {
             <h1>A little space for big ideas.</h1>
           </header>
         )}
-        {!modal && error && (
+        {!modal && errorMessage && (
           <div className="alert error" role="alert">
-            {error}
+            {errorMessage}
             <button aria-label="Dismiss error" onClick={() => setError("")}>
               <X size={16} />
             </button>
@@ -549,12 +786,6 @@ export default function App() {
             >
               <X size={16} />
             </button>
-          </div>
-        )}
-        {busy && (
-          <div className="busy" role="status">
-            <RefreshCw className="spin" size={15} />
-            {busy}
           </div>
         )}
         {!workspace ? (
@@ -807,13 +1038,15 @@ export default function App() {
                 />
                 {saveStatus}
               </span>
-              <a
-                href={`https://github.com/${workspace.fullName}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                View on GitHub <ArrowUpRight size={13} />
-              </a>
+              {!reusedAddress(workspace) && (
+                <a
+                  href={`https://github.com/${workspace.fullName}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  View on GitHub <ArrowUpRight size={13} />
+                </a>
+              )}
             </footer>
           </>
         )}
@@ -824,6 +1057,7 @@ export default function App() {
             {
               account: "GitHub account",
               add: "Add a repository",
+              repository: "Repository settings",
               note: "New Markdown note",
               folder: "New folder",
               sync: "Sync changes",
@@ -831,15 +1065,27 @@ export default function App() {
             }[modal]
           }
           busy={!!busy}
-          close={() => {
-            setModal(null);
-            setError("");
-          }}
+          status={busy}
+          close={closeModal}
         >
-          {error && (
-            <p className="alert error" role="alert">
-              {error}
-            </p>
+          {errorMessage && (
+            <div
+              className="alert error"
+              ref={modal === "add" || modal === "sync" ? dialogError : null}
+            >
+              <span role="alert">{errorMessage}</span>
+              {modal === "sync" &&
+                error instanceof GitHubRequestError &&
+                [401, 403, 404].includes(error.status) && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => openModal("repository")}
+                  >
+                    Repository settings
+                  </button>
+                )}
+            </div>
           )}
           {modal === "account" && (
             <>
@@ -855,7 +1101,9 @@ export default function App() {
                     onClick={() => {
                       setToken("");
                       setUser(null);
-                      setRepos([]);
+                      setRepos(undefined);
+                      setRepoQuery("");
+                      clearAddDraft();
                       setModal(null);
                     }}
                   >
@@ -936,21 +1184,65 @@ export default function App() {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  void addRepository(address);
+                  void addRepository();
                 }}
               >
                 <label>
                   Repository address
                   <input
+                    ref={repositoryAddressInput}
                     autoFocus
                     required
                     placeholder="owner/repository or GitHub URL"
                     value={address}
-                    onChange={(e) => setAddress(e.target.value)}
+                    disabled={!!busy}
+                    aria-invalid={ambiguityMessage ? true : undefined}
+                    aria-describedby="add-address-status"
+                    onChange={(e) => {
+                      setAddress(e.target.value);
+                      setDiscoverySelection(undefined);
+                    }}
                   />
                 </label>
+                <div id="add-address-status" role="status">
+                  {ambiguityMessage}
+                </div>
+                {repositoryTokenField}
+                <p className="muted" id="add-token-hint">
+                  After entering an address, you can add a token for its
+                  download and sync until the page closes or reloads.
+                </p>
+                <div id="add-token-status" role="status">
+                  {!ambiguityMessage &&
+                    tokenDestinationChanged &&
+                    (normalizedAddress
+                      ? `This token belongs to your previous repository choice. ${matchesTokenAddress ? "The selected repository has a different identity." : `Restore ${addToken.address} to use it.`} Discard the token to enter another one or download ${token ? "with your account token" : "anonymously"}.`
+                      : "Restore the repository address to use the token you entered.")}
+                </div>
                 <div className="dialog-actions">
-                  <button className="primary" disabled={!!busy || !online}>
+                  {tokenDestinationChanged && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        setAddToken(undefined);
+                        if (ambiguityMessage || !normalizedAddress)
+                          repositoryAddressInput.current?.focus();
+                        else repositoryTokenInput.current?.focus();
+                      }}
+                    >
+                      Discard token
+                    </button>
+                  )}
+                  <button
+                    className="primary"
+                    disabled={
+                      !!busy ||
+                      !online ||
+                      !!ambiguityMessage ||
+                      tokenDestinationChanged
+                    }
+                  >
                     Add repository
                   </button>
                 </div>
@@ -964,7 +1256,9 @@ export default function App() {
                       disabled={!!busy || !online}
                       onClick={() =>
                         void run("Loading repositories…", async () =>
-                          setRepos(await client.repositories()),
+                          setRepos(
+                            await new GitHubClient(token).repositories(),
+                          ),
                         )
                       }
                     >
@@ -977,36 +1271,62 @@ export default function App() {
                       value={repoQuery}
                       onChange={(e) => setRepoQuery(e.target.value)}
                     />
+                    <div role="status" className="muted">
+                      {repos?.length === 0
+                        ? "No repositories are available to this account token."
+                        : filteredRepos?.length === 0
+                          ? "No repositories match your filter."
+                          : undefined}
+                    </div>
                     <div className="remote-list">
-                      {repos
-                        .filter((r) =>
-                          r.full_name
-                            .toLowerCase()
-                            .includes(repoQuery.toLowerCase()),
-                        )
-                        .map((r) => (
-                          <button
-                            key={r.id}
-                            disabled={
-                              !!busy ||
-                              !online ||
-                              workspaces.some((w) => w.id === String(r.id))
+                      {filteredRepos?.map((r) => (
+                        <button
+                          key={r.id}
+                          aria-pressed={expectedRepositoryId === r.id}
+                          disabled={
+                            !!busy ||
+                            !online ||
+                            workspaces.some((w) => w.id === String(r.id))
+                          }
+                          onClick={() => {
+                            setAddress(r.full_name);
+                            setDiscoverySelection(r.id);
+                            rememberAddRepository(r.full_name, r);
+                            if (
+                              addToken?.address.toLowerCase() ===
+                                r.full_name.toLowerCase() &&
+                              addToken.repositoryId === undefined
+                            ) {
+                              setAddToken({
+                                ...addToken,
+                                repositoryId: r.id,
+                              });
                             }
-                            onClick={() => void addRepository(r.full_name)}
-                          >
-                            <BookOpen size={17} />
-                            <span>
-                              {r.full_name}
-                              <small>{r.private ? "Private" : "Public"}</small>
-                            </span>
-                            <Plus size={16} />
-                          </button>
-                        ))}
+                            repositoryAddressInput.current?.focus();
+                          }}
+                        >
+                          <BookOpen size={17} />
+                          <span>
+                            {r.full_name}
+                            <small>
+                              {r.private ? "Private" : "Public"}
+                              {(addRepositories.get(r.full_name.toLowerCase())
+                                ?.ids.length ?? 0) > 1 && ` · ID ${r.id}`}
+                            </small>
+                          </span>
+                          {expectedRepositoryId === r.id ? (
+                            <Check size={16} aria-hidden="true" />
+                          ) : (
+                            <Plus size={16} aria-hidden="true" />
+                          )}
+                        </button>
+                      ))}
                     </div>
                   </>
                 ) : (
                   <button
                     className="text-button"
+                    disabled={!!busy}
                     onClick={() => openModal("account")}
                   >
                     Connect an account to find private repositories{" "}
@@ -1015,6 +1335,59 @@ export default function App() {
                 )}
               </div>
             </>
+          )}
+          {modal === "repository" && workspace && (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                const override = repositoryTokenInput.current?.value.trim();
+                if (!override) {
+                  setRepositoryTokenError(true);
+                  repositoryTokenInput.current?.focus();
+                  return;
+                }
+                setRepositoryToken(workspace.id, override);
+                closeModal(event.currentTarget.closest("dialog"));
+              }}
+            >
+              <p className="header-name-value">{workspaceLabel}</p>
+              <p>
+                {repositoryToken
+                  ? "A repository token is set for this session."
+                  : "This repository uses the account token when one is connected."}
+              </p>
+              {repositoryTokenField}
+              {repositoryTokenError && (
+                <p
+                  id="repository-token-error"
+                  className="alert error"
+                  role="alert"
+                >
+                  Enter a repository token.
+                </p>
+              )}
+              <p className="muted">
+                Changes apply to the next sync. The token is cleared when the
+                page closes or reloads.
+              </p>
+              <div className="dialog-actions">
+                {repositoryToken && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={(event) => {
+                      setRepositoryToken(workspace.id, "");
+                      closeModal(event.currentTarget.closest("dialog"));
+                    }}
+                  >
+                    Clear token
+                  </button>
+                )}
+                <button className="primary">
+                  {repositoryToken ? "Replace token" : "Set token"}
+                </button>
+              </div>
+            </form>
           )}
           {(modal === "note" || modal === "folder") && (
             <form onSubmit={createPath}>
@@ -1053,20 +1426,28 @@ export default function App() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                if (disabled || !online || !syncToken || !dirty.length) return;
                 void run("Committing and syncing…", async () => {
                   await writes.current;
                   if (unsaved.current)
                     throw new Error(
                       "Save or export your local edits before syncing.",
                     );
-                  const next = await client.sync(
+                  let githubAddressReused =
+                    workspace.githubAddressReused === true;
+                  const next = await new GitHubClient(syncToken).sync(
                     workspace,
                     message,
                     author,
                     email,
+                    async (repository) => {
+                      githubAddressReused =
+                        await persistVerifiedRepository(repository);
+                    },
                   );
-                  updateWorkspace(next);
+                  updateWorkspace({ ...next, githubAddressReused });
                   await writes.current;
+                  if (unsaved.current) return;
                   setModal(null);
                   setNotice(
                     `Synced ${dirty.length} ${dirty.length === 1 ? "note" : "notes"} to GitHub. Commit ${next.head.slice(0, 8)}.`,
@@ -1077,12 +1458,26 @@ export default function App() {
               <p>
                 Create one commit with all{" "}
                 <strong>{dirty.length} changed notes</strong> and update{" "}
-                <strong>{workspace.branch}</strong>. Remote changes will never
-                be overwritten.
+                <strong>{workspace.branch}</strong>
+                {reusedAddress(workspace) && (
+                  <>
+                    {" "}
+                    in <strong>{workspaceLabel}</strong>
+                  </>
+                )}
+                . Remote changes will never be overwritten.
               </p>
-              {!user && (
+              {!syncToken && (
                 <p className="alert">
-                  Connect your GitHub account before syncing.{" "}
+                  Set a repository token or connect your GitHub account before
+                  syncing.{" "}
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => openModal("repository")}
+                  >
+                    Repository settings
+                  </button>{" "}
                   <button
                     type="button"
                     className="text-button"
@@ -1120,7 +1515,7 @@ export default function App() {
               <div className="dialog-actions">
                 <button
                   className="primary"
-                  disabled={!!busy || !online || !user || !dirty.length}
+                  disabled={disabled || !online || !syncToken || !dirty.length}
                 >
                   <RefreshCw size={16} />
                   Commit and sync
@@ -1131,7 +1526,7 @@ export default function App() {
           {modal === "remove" && workspace && (
             <>
               <p>
-                This removes <strong>{workspace.fullName}</strong> from this
+                This removes <strong>{workspaceLabel}</strong> from this
                 browser. The GitHub repository stays as it is.
               </p>
               {dirty.length > 0 && (
@@ -1156,6 +1551,7 @@ export default function App() {
                     void run("Removing local copy…", async () => {
                       await writes.current;
                       await removeWorkspace(workspace.id);
+                      setRepositoryToken(workspace.id, "");
                       failedSaves.current.delete(workspace.id);
                       unsaved.current = failedSaves.current.size > 0;
                       setSaveStatus(

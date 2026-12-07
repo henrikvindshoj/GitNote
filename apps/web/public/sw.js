@@ -55,8 +55,11 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Build assets have the same bytes by URL. Browser module requests can
+  // send an Origin header that the install-time requests did not send.
+  const ignoreVary = url.pathname.startsWith("/assets/");
   event.respondWith(
-    caches.match(request).then(async (cached) => {
+    caches.match(request, { ignoreVary }).then(async (cached) => {
       if (cached) return cached;
 
       const response = await fetch(request);

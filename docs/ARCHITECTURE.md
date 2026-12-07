@@ -76,7 +76,7 @@ The MVP pins SwiftGitX 0.4.x, which wraps libgit2 and supports Apple platforms t
 
 ## Security boundaries
 
-- iOS GitHub OAuth tokens live only in Keychain. Android credentials are encrypted under Android Keystore. Web personal access tokens live only in memory and are cleared on reload or disconnect.
+- iOS GitHub OAuth tokens live only in Keychain. Android credentials are encrypted under Android Keystore. Web personal access tokens live only in memory and are cleared on reload or close. Disconnecting clears the account token, and removing a local copy clears its repository token.
 - Push tokens are passed to libgit2 through an in-memory credential callback and are never persisted in Git configuration.
 - HTTP uses GitHub's HTTPS API and standard URLSession trust handling.
 - Git URLs and resolved origin/push URLs must match the expected HTTPS GitHub repository, with no credentials, query, or fragment. Authenticated redirects are disabled.

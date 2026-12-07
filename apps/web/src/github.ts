@@ -1,17 +1,36 @@
 import {
   changes,
   isMarkdown,
-  repositoryAddress,
   visiblePath,
   type GitHubUser,
   type Repository,
+  type RepositoryFullName,
   type TreeEntry,
   type Workspace,
 } from "./model";
 const API = "https://api.github.com";
+const errorGuidance: Partial<Record<number, string>> = {
+  401: "GitHub rejected the token. Check that it is valid.",
+  403: "Check token permissions, branch rules, or API rate limits.",
+  404: "Check the repository address, branch, and token access.",
+  422: "GitHub could not apply the request. Check the branch and repository rules.",
+};
 const segment = encodeURIComponent;
-const repoPath = (fullName: string) =>
-  `/repos/${repositoryAddress(fullName).split("/").map(segment).join("/")}`;
+
+export class GitHubRequestError extends Error {
+  constructor(readonly status: number) {
+    const guidance = errorGuidance[status];
+    super(`GitHub ${status}.${guidance ? ` ${guidance}` : ""}`);
+  }
+}
+
+export class RepositoryIdentityError extends Error {
+  constructor() {
+    super(
+      "GitHub returned a different repository than expected. Close and reopen Add a repository. Enter the intended repository’s current address or select it from a refreshed list, then enter its token if needed.",
+    );
+  }
+}
 
 export class GitHubClient {
   constructor(
@@ -22,6 +41,7 @@ export class GitHubClient {
     path: string,
     method = "GET",
     body?: unknown,
+    redirect: "error" | "manual" = "error",
   ): Promise<T> {
     const response = await this.transport(`${API}${path}`, {
       method,
@@ -32,15 +52,22 @@ export class GitHubClient {
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
+      cache: "no-store",
+      redirect,
       signal: AbortSignal.timeout(60_000),
-    });
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
+    }).catch(() => {
       throw new Error(
-        `GitHub ${response.status}: ${error.message || response.statusText}${response.status === 403 ? " Check token permissions, branch rules, or API rate limits." : ""}`,
+        "Could not complete the GitHub request. Check your connection, repository address, and token.",
       );
-    }
-    return response.json() as Promise<T>;
+    });
+    if (response.type === "opaqueredirect")
+      throw new Error(
+        "GitHub redirected this repository address. Confirm the repository’s current address on GitHub, then enter it in Add a repository.",
+      );
+    if (!response.ok) throw new GitHubRequestError(response.status);
+    return response.json().catch(() => {
+      throw new Error("GitHub returned an invalid response.");
+    }) as Promise<T>;
   }
   user() {
     return this.request<GitHubUser>("/user");
@@ -55,9 +82,27 @@ export class GitHubClient {
       if (batch.length < 100) return repositories;
     }
   }
-  async download(address: string): Promise<Workspace> {
-    const path = repoPath(address);
-    const repository = await this.request<Repository>(path);
+  private repositoryByName(fullName: RepositoryFullName) {
+    const path = `/repos/${fullName.split("/").map(segment).join("/")}`;
+    // Let an unpinned address report a redirect without requesting its destination.
+    return this.request<Repository>(path, "GET", undefined, "manual");
+  }
+  private repositoryById(id: string) {
+    return this.request<Repository>(`/repositories/${segment(id)}`);
+  }
+  async download(
+    fullName: RepositoryFullName,
+    expectedId?: number,
+    onRepositoryResolved?: (repository: Repository) => void | Promise<void>,
+  ): Promise<Workspace> {
+    const repository =
+      expectedId === undefined
+        ? await this.repositoryByName(fullName)
+        : await this.repositoryById(String(expectedId));
+    if (expectedId !== undefined && repository.id !== expectedId)
+      throw new RepositoryIdentityError();
+    await onRepositoryResolved?.(repository);
+    const path = `/repositories/${segment(String(repository.id))}`;
     const ref = await this.request<{ object: { sha: string } }>(
       `${path}/git/ref/heads/${segment(repository.default_branch)}`,
     );
@@ -130,9 +175,12 @@ export class GitHubClient {
     message: string,
     name: string,
     email: string,
+    onRepositoryResolved?: (repository: Repository) => Promise<void>,
   ): Promise<Workspace> {
     if (!this.token)
-      throw new Error("Connect your GitHub account before syncing.");
+      throw new Error(
+        "Set a repository token or connect your GitHub account before syncing.",
+      );
     if (
       !message.trim() ||
       !name.trim() ||
@@ -141,7 +189,14 @@ export class GitHubClient {
       throw new Error("Enter a commit message, author name, and valid email.");
     const changed = changes(workspace);
     if (!changed.length) return workspace;
-    const path = repoPath(workspace.fullName);
+    const repository = await this.repositoryById(workspace.id);
+    if (String(repository.id) !== workspace.id)
+      throw new Error(
+        "GitHub returned a different repository than expected. Your edits are safe locally. Export them before adding a fresh copy.",
+      );
+    await onRepositoryResolved?.(repository);
+    // Keep Git operations bound to the verified ID if the name changes mid-sync.
+    const path = `/repositories/${segment(workspace.id)}`;
     const refPath = `${path}/git/refs/heads/${segment(workspace.branch)}`;
     const current = await this.request<{ object: { sha: string } }>(
       `${path}/git/ref/heads/${segment(workspace.branch)}`,
@@ -179,6 +234,7 @@ export class GitHubClient {
     await this.request(refPath, "PATCH", { sha: commit.sha, force: false });
     return {
       ...workspace,
+      fullName: repository.full_name,
       head: commit.sha,
       tree: tree.sha,
       notes: workspace.notes.map((note) => ({ ...note, base: note.content })),

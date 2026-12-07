@@ -13,6 +13,7 @@ export interface TreeEntry {
 export interface Workspace {
   id: string;
   fullName: string;
+  githubAddressReused?: boolean;
   branch: string;
   head: string;
   tree: string;
@@ -41,19 +42,43 @@ export const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 export const visiblePath = (path: string) =>
   path.split("/").every((part) => !part.startsWith("."));
 
-export function repositoryAddress(input: string): string {
-  const value = input
-    .trim()
-    .replace(/^https:\/\/github\.com\//, "")
-    .replace(/\/+$/, "")
-    .replace(/\.git$/, "");
+export type RepositoryFullName = string & {
+  readonly repositoryFullName: unique symbol;
+};
+
+export function validateRepositoryFullName(value: string): RepositoryFullName {
   if (
     !/^[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+$/.test(value) ||
     value.split("/").some((p) => p === "." || p === "..")
   ) {
     throw new Error("Use owner/repository or a GitHub HTTPS repository URL.");
   }
-  return value;
+  return value as RepositoryFullName;
+}
+
+export class AmbiguousRepositoryAddressError extends Error {
+  constructor() {
+    super(
+      "This URL could refer to two repositories. Reselect the repository from the list or enter an unambiguous owner/repository address.",
+    );
+  }
+}
+
+export function repositoryAddress(
+  input: string,
+  ...knownNames: (string | undefined)[]
+): RepositoryFullName {
+  const address = input.trim().replace(/\/+$/, "");
+  const prefix = "https://github.com/";
+  const isUrl = address.startsWith(prefix);
+  const name = isUrl ? address.slice(prefix.length) : address;
+  const exactName = knownNames.find(
+    (knownName) => knownName?.toLowerCase() === name.toLowerCase(),
+  );
+  const parsedName = isUrl ? name.replace(/\.git$/, "") : name;
+  if (isUrl && exactName && name !== parsedName)
+    throw new AmbiguousRepositoryAddressError();
+  return validateRepositoryFullName(exactName ?? parsedName);
 }
 
 export function safePath(input: string, markdown = false): string {

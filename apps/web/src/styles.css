@@ -498,6 +498,8 @@ main {
 .repository-name {
   margin: 0 auto 0 0;
   font-size: 19px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .branch {
   max-width: 180px;
@@ -1012,10 +1014,14 @@ dialog {
   box-shadow: 0 20px 100px var(--shadow);
   max-width: 520px;
   width: calc(100% - 32px);
-  padding: 26px;
+  padding: 0;
   color: var(--text);
   max-height: 90dvh;
-  overflow: auto;
+  overflow: hidden;
+}
+dialog[open] {
+  display: flex;
+  flex-direction: column;
 }
 dialog::backdrop {
   color-scheme: inherit;
@@ -1028,6 +1034,14 @@ dialog::backdrop {
   justify-content: space-between;
   margin-bottom: 18px;
   gap: 15px;
+}
+.dialog-header {
+  flex: none;
+  padding: 26px 26px 0;
+}
+.dialog-body {
+  overflow-y: auto;
+  padding: 0 26px 26px;
 }
 .dialog-heading h2 {
   margin: 0;
@@ -1104,6 +1118,9 @@ dialog .muted {
   font-size: 12px;
   padding: 12px 8px;
 }
+.remote-list button[aria-pressed="true"] {
+  color: var(--accent);
+}
 .remote-list span {
   flex: 1;
   overflow-wrap: anywhere;
@@ -1141,6 +1158,12 @@ main > .alert {
 }
 .alert button {
   padding: 2px;
+}
+dialog .alert.error {
+  flex-wrap: wrap;
+}
+dialog .alert.error button {
+  flex: none;
 }
 .busy {
   padding: 8px 25px;
@@ -1295,7 +1318,7 @@ button:disabled,
     margin: 0;
     padding: 7px 10px;
   }
-  .workspace small {
+  .workspace small:not(.workspace-id) {
     display: none;
   }
   .workspace strong {
@@ -1334,11 +1357,11 @@ button:disabled,
   .repository-bar > button {
     min-width: 32px;
   }
-  .repository-name,
   .branch {
     min-width: 36px;
   }
   .repository-name {
+    min-width: 0;
     font-size: 16px;
   }
   .branch {
