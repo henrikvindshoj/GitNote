@@ -531,7 +531,9 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await expect(tokenInput).toHaveValue("");
   await page.getByLabel("Repository address").fill("writer/other");
   await submitAdd.click();
-  await expect(settings).toHaveText("other");
+  await expect(
+    page.getByRole("heading", { name: "other", exact: true }),
+  ).toBeVisible();
   expectCredentials(accountToken, 6);
   await settings.click();
   await tokenInput.fill(otherToken);
@@ -583,7 +585,9 @@ test("isolates repository tokens and applies changes on the next operation", asy
 
   await page.getByRole("button", { name: "Remove local copy" }).click();
   await dialog.getByRole("button", { name: "Remove local copy" }).click();
-  await expect(settings).toHaveText("other");
+  await expect(
+    page.getByRole("heading", { name: "other", exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: /README.md/ }).click();
   await page.getByRole("button", { name: "Source", exact: true }).click();
   await page
@@ -597,7 +601,9 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await add.first().click();
   await page.getByLabel("Repository address").fill("writer/notes");
   await submitAdd.click();
-  await expect(settings).toHaveText("notes");
+  await expect(
+    page.getByRole("heading", { name: "notes", exact: true }),
+  ).toBeVisible();
   expect(credentials).toEqual(Array(6).fill(undefined));
   await settings.click();
   await expect(
