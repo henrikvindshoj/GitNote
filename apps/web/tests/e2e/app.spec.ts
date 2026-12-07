@@ -713,9 +713,7 @@ test("adds a repository at a reused address and preserves the older copy's pendi
     .getByRole("button", { name: "Connect account", exact: true })
     .click();
   await expect(page.getByText("Connected as writer.")).toBeVisible();
-  await page
-    .getByRole("button", { name: "Add repository", exact: true })
-    .click();
+  await page.getByLabel("Add repository", { exact: true }).click();
   const dialog = page.getByRole("dialog");
   await page.setViewportSize({ width: 390, height: 360 });
   const load = dialog.getByRole("button", { name: "Load repositories" });
@@ -1321,7 +1319,7 @@ test("keeps private notes and pending edits offline after repository tokens are 
   await page.goto("/");
   await page.getByRole("button", { name: "Add your first repository" }).click();
   const address = page.getByLabel("Repository address");
-  await address.fill("writer/notes.git.git");
+  await address.fill("writer/notes.git");
   const tokenInput = page.getByLabel("Repository personal access token");
   await tokenInput.fill("test-token-not-real");
   const submit = page
@@ -1329,6 +1327,7 @@ test("keeps private notes and pending edits offline after repository tokens are 
     .getByRole("button", { name: "Add repository", exact: true });
   await address.fill("writer/notes");
   await expect(submit).toBeDisabled();
+  await expect(tokenInput).not.toBeEditable();
   await address.fill("writer/notes.git");
   await tokenInput.fill("");
   await tokenInput.fill("test-token-not-real");
