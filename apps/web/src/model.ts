@@ -13,6 +13,7 @@ export interface TreeEntry {
 export interface Workspace {
   id: string;
   fullName: string;
+  githubAddressReused?: boolean;
   branch: string;
   head: string;
   tree: string;

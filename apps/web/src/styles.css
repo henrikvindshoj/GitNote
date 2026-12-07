@@ -1016,10 +1016,14 @@ dialog {
   box-shadow: 0 20px 100px var(--shadow);
   max-width: 520px;
   width: calc(100% - 32px);
-  padding: 26px;
+  padding: 0;
   color: var(--text);
   max-height: 90dvh;
-  overflow: auto;
+  overflow: hidden;
+}
+dialog[open] {
+  display: flex;
+  flex-direction: column;
 }
 dialog::backdrop {
   color-scheme: inherit;
@@ -1033,14 +1037,13 @@ dialog::backdrop {
   margin-bottom: 18px;
   gap: 15px;
 }
-dialog:has(.discovery) {
-  scroll-padding-top: 56px;
+.dialog-header {
+  flex: none;
+  padding: 26px 26px 0;
 }
-dialog:has(.discovery) > .dialog-header {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--surface);
+.dialog-body {
+  overflow-y: auto;
+  padding: 0 26px 26px;
 }
 .dialog-heading h2 {
   margin: 0;
@@ -1311,7 +1314,7 @@ button:disabled,
     margin: 0;
     padding: 7px 10px;
   }
-  .workspace small {
+  .workspace small:not(.workspace-id) {
     display: none;
   }
   .workspace strong {

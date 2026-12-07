@@ -139,7 +139,7 @@ function Dialog({
           </div>
         )}
       </div>
-      {children}
+      <div className="dialog-body">{children}</div>
     </dialog>
   );
 }
@@ -196,8 +196,8 @@ export default function App() {
   const failedSaves = useRef(new Set<string>());
   const [hasLock, setHasLock] = useState(false);
   useLayoutEffect(() => {
-    const dialog = addError.current?.closest("dialog");
-    if (modal === "add" && error && dialog) dialog.scrollTop = 0;
+    const body = addError.current?.closest(".dialog-body");
+    if (modal === "add" && error && body) body.scrollTop = 0;
   }, [modal, error]);
   useEffect(() => {
     let active = true;
@@ -260,6 +260,17 @@ export default function App() {
     };
   }, []);
   const workspace = workspaces.find((w) => w.id === selected);
+  const reusedAddress = (copy: Workspace) =>
+    copy.githubAddressReused ||
+    workspaces.some(
+      (w) =>
+        w.id !== copy.id &&
+        w.fullName.toLowerCase() === copy.fullName.toLowerCase(),
+    );
+  const workspaceLabel =
+    workspace && reusedAddress(workspace)
+      ? `${workspace.fullName} (ID ${workspace.id})`
+      : workspace?.fullName;
   const note = workspace?.notes.find((n) => n.path === notePath);
   const dirty = workspace ? changes(workspace) : [];
   const repositoryToken = workspace && repositoryTokens.get(workspace.id);
@@ -439,9 +450,22 @@ export default function App() {
             throw new Error("This repository is already on this device.");
         },
       );
-      await saveWorkspace(next);
+      const matchingCopies = workspaces.filter(
+        (w) => w.fullName.toLowerCase() === next.fullName.toLowerCase(),
+      );
+      const markedCopies = matchingCopies
+        .filter((w) => !w.githubAddressReused)
+        .map((w) => ({ ...w, githubAddressReused: true }));
+      if (matchingCopies.length) next.githubAddressReused = true;
+      await writes.current;
+      await saveWorkspace(next, markedCopies);
       if (override) setRepositoryToken(next.id, override);
-      setWorkspaces((current) => [...current, next]);
+      setWorkspaces((current) => [
+        ...current.map(
+          (w) => markedCopies.find((copy) => copy.id === w.id) ?? w,
+        ),
+        next,
+      ]);
       selectWorkspace(next.id);
       setModal(null);
       clearAddDraft();
@@ -540,6 +564,9 @@ export default function App() {
               <span>
                 <strong>{w.fullName.split("/")[1]}</strong>
                 <small>{w.fullName.split("/")[0]}</small>
+                {reusedAddress(w) && (
+                  <small className="workspace-id">ID {w.id}</small>
+                )}
               </span>
               {changes(w).length > 0 && (
                 <span className="badge">{changes(w).length}</span>
@@ -955,13 +982,15 @@ export default function App() {
                 />
                 {saveStatus}
               </span>
-              <a
-                href={`https://github.com/${workspace.fullName}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                View on GitHub <ArrowUpRight size={13} />
-              </a>
+              {!reusedAddress(workspace) && (
+                <a
+                  href={`https://github.com/${workspace.fullName}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  View on GitHub <ArrowUpRight size={13} />
+                </a>
+              )}
             </footer>
           </>
         )}
@@ -1250,7 +1279,7 @@ export default function App() {
                 closeModal(event.currentTarget.closest("dialog"));
               }}
             >
-              <p className="header-name-value">{workspace.fullName}</p>
+              <p className="header-name-value">{workspaceLabel}</p>
               <p>
                 {repositoryToken
                   ? "A repository token is set for this session."
@@ -1342,8 +1371,14 @@ export default function App() {
               <p>
                 Create one commit with all{" "}
                 <strong>{dirty.length} changed notes</strong> and update{" "}
-                <strong>{workspace.branch}</strong>. Remote changes will never
-                be overwritten.
+                <strong>{workspace.branch}</strong>
+                {reusedAddress(workspace) && (
+                  <>
+                    {" "}
+                    in <strong>{workspaceLabel}</strong>
+                  </>
+                )}
+                . Remote changes will never be overwritten.
               </p>
               {!syncToken && (
                 <p className="alert">
@@ -1404,7 +1439,7 @@ export default function App() {
           {modal === "remove" && workspace && (
             <>
               <p>
-                This removes <strong>{workspace.fullName}</strong> from this
+                This removes <strong>{workspaceLabel}</strong> from this
                 browser. The GitHub repository stays as it is.
               </p>
               {dirty.length > 0 && (

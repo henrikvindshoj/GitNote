@@ -684,6 +684,9 @@ test("adds a repository at a reused address and preserves the older copy's pendi
   await page.getByRole("button", { name: "Source", exact: true }).click();
   await page.getByLabel("Markdown source").fill(pendingEdit);
   await expect(page.getByText("Saved on this device")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "View on GitHub" }),
+  ).toHaveAttribute("href", "https://github.com/writer/notes");
 
   const reused = {
     id: 2,
@@ -702,6 +705,18 @@ test("adds a repository at a reused address and preserves the older copy's pendi
   await page.route("https://api.github.com/repositories/2", (route) =>
     route.fulfill({ json: reused }),
   );
+  const requests: { path: string; authorization?: string }[] = [];
+  await page.route(
+    /https:\/\/api\.github\.com\/(repos|repositories)\//,
+    async (route) => {
+      const request = route.request();
+      requests.push({
+        path: new URL(request.url()).pathname,
+        authorization: request.headers().authorization,
+      });
+      await route.fallback();
+    },
+  );
 
   await page
     .getByRole("button", { name: "GitHub account", exact: true })
@@ -719,12 +734,21 @@ test("adds a repository at a reused address and preserves the older copy's pendi
   const load = dialog.getByRole("button", { name: "Load repositories" });
   await load.click();
   await expect(load).toBeDisabled();
-  expect(await dialog.evaluate((element) => element.scrollTop)).toBeGreaterThan(
+  const body = dialog.locator(".dialog-body");
+  expect(await body.evaluate((element) => element.scrollTop)).toBeGreaterThan(
     0,
   );
-  await expect(
-    dialog.getByRole("status").filter({ hasText: "Loading repositories…" }),
-  ).toBeInViewport({ ratio: 1 });
+  const status = dialog
+    .getByRole("status")
+    .filter({ hasText: "Loading repositories…" });
+  await expect(status).toBeInViewport({ ratio: 1 });
+  const [statusBounds, bodyBounds] = await Promise.all([
+    status.boundingBox(),
+    body.boundingBox(),
+  ]);
+  expect(bodyBounds!.y).toBeGreaterThanOrEqual(
+    statusBounds!.y + statusBounds!.height,
+  );
   await page.screenshot({
     path: testInfo.outputPath("repository-discovery-loading.png"),
   });
@@ -734,21 +758,67 @@ test("adds a repository at a reused address and preserves the older copy's pendi
     .getByRole("button", { name: "Add repository", exact: true })
     .click();
   await expect(dialog).toHaveCount(0);
-  await page.setViewportSize({ width: 1280, height: 720 });
   await expect(
     page.getByRole("button", { name: "Changes 0", exact: true }),
   ).toBeVisible();
-  const savedCopies = page
-    .locator("button.workspace")
-    .filter({ hasText: "notes" });
-  await expect(savedCopies).toHaveCount(2);
-  await savedCopies.and(page.locator(":not(.active)")).click();
+  const sidebar = page.getByRole("navigation", { name: "Repositories" });
+  const olderCopy = sidebar.getByRole("button", { name: /notes.*ID 1/ });
+  const newerCopy = sidebar.getByRole("button", { name: /notes.*ID 2/ });
+  await expect(olderCopy.getByText("ID 1", { exact: true })).toBeVisible();
+  await expect(newerCopy.getByText("ID 2", { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await olderCopy.click();
   await expect(
     page.getByRole("button", { name: "Changes 1", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: /README.md/ }).click();
   await page.getByRole("button", { name: "Source", exact: true }).click();
   await expect(page.getByLabel("Markdown source")).toHaveValue(pendingEdit);
+
+  const link = page.getByRole("link", { name: "View on GitHub" });
+  for (const [id, copy, token] of [
+    [1, olderCopy, "test-older-copy-token"],
+    [2, newerCopy, "test-newer-copy-token"],
+  ] as const) {
+    await copy.click();
+    await expect(link).toHaveCount(0);
+    await page.getByRole("button", { name: "Repository settings" }).click();
+    await expect(dialog.getByText(`writer/notes (ID ${id})`)).toBeVisible();
+    await dialog.getByLabel("Repository personal access token").fill(token);
+    await dialog.getByRole("button", { name: "Set token" }).click();
+    if (id === 2) {
+      await page.getByRole("button", { name: /README.md/ }).click();
+      await page.getByRole("button", { name: "Source", exact: true }).click();
+      await page
+        .getByLabel("Markdown source")
+        .fill("# Edit in the newer repository");
+    }
+    requests.length = 0;
+    await page
+      .getByRole("button", { name: "Sync changes", exact: true })
+      .click();
+    await expect(dialog.getByText(`writer/notes (ID ${id})`)).toBeVisible();
+    await dialog.getByRole("button", { name: "Commit and sync" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(requests.map(({ path }) => path)).toEqual([
+      `/repositories/${id}`,
+      `/repositories/${id}/git/ref/heads/main`,
+      `/repositories/${id}/git/trees`,
+      `/repositories/${id}/git/commits`,
+      `/repositories/${id}/git/refs/heads/main`,
+    ]);
+    expect(requests.map(({ authorization }) => authorization)).toEqual(
+      Array(5).fill(`Bearer ${token}`),
+    );
+  }
+
+  await page.getByRole("button", { name: "Remove local copy" }).click();
+  await expect(dialog.getByText("writer/notes (ID 2)")).toBeVisible();
+  await dialog.getByRole("button", { name: "Remove local copy" }).click();
+  await expect(newerCopy).toHaveCount(0);
+  await page.reload();
+  await expect(olderCopy).toBeVisible();
+  await expect(link).toHaveCount(0);
 });
 
 test("rejects a stale discovery selection before downloading repository contents", async ({
@@ -912,7 +982,9 @@ test("preserves a discovered repository's exact name and ID for its token", asyn
   await page.screenshot({
     path: testInfo.outputPath("add-repository-compact.png"),
   });
-  await dialog.evaluate((element) => (element.scrollTop = 42));
+  await dialog
+    .locator(".dialog-body")
+    .evaluate((element) => (element.scrollTop = 42));
   await expect(heading).toBeInViewport({ ratio: 1 });
   await expect(close).toBeInViewport({ ratio: 1 });
 

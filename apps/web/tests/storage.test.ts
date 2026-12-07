@@ -26,6 +26,20 @@ it("persists note bodies and their baselines, updates a copy, and removes only t
     content: "edited twice",
     base: "original",
   });
+  const [olderCopy, secondCopy] = await loadWorkspaces();
+  const markedCopy = { ...olderCopy, githubAddressReused: true };
+  const unserializableCopy = { ...secondCopy, invalidField: () => {} };
+  await expect(
+    saveWorkspace(unserializableCopy, [markedCopy]),
+  ).rejects.toThrow();
+  expect((await loadWorkspaces())[0]).toEqual(olderCopy);
+  const newerCopy = {
+    ...secondCopy,
+    fullName: olderCopy.fullName,
+    githubAddressReused: true,
+  };
+  await saveWorkspace(newerCopy, [markedCopy]);
+  expect(await loadWorkspaces()).toEqual([markedCopy, newerCopy]);
   await removeWorkspace("a");
   expect((await loadWorkspaces()).map((w) => w.id)).toEqual(["b"]);
 });

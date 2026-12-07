@@ -23,6 +23,7 @@ async function transaction<T>(
     try {
       request = operation(tx.objectStore(STORE));
     } catch (error) {
+      tx.abort();
       db.close();
       reject(error);
       return;
@@ -39,7 +40,13 @@ async function transaction<T>(
 }
 export const loadWorkspaces = () =>
   transaction<Workspace[]>("readonly", (store) => store.getAll());
-export const saveWorkspace = (workspace: Workspace) =>
-  transaction("readwrite", (store) => store.put(workspace));
+export const saveWorkspace = (
+  workspace: Workspace,
+  relatedCopies: Workspace[] = [],
+) =>
+  transaction("readwrite", (store) => {
+    for (const copy of relatedCopies) store.put(copy);
+    return store.put(workspace);
+  });
 export const removeWorkspace = (id: string) =>
   transaction("readwrite", (store) => store.delete(id));
