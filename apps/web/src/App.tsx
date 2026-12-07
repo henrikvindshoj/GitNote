@@ -243,14 +243,20 @@ export default function App() {
   } catch {
     // The address may be incomplete while the user is editing it.
   }
-  const discoveredId =
+  const selectedRepositoryId =
     discoveredRepository?.full_name.toLowerCase() === normalizedAddress
       ? discoveredRepository.id
       : undefined;
+  const discoveredId =
+    selectedRepositoryId ??
+    (addToken?.address === normalizedAddress
+      ? addToken.repositoryId
+      : undefined);
   const tokenDestinationChanged =
     addToken &&
     (addToken.address !== normalizedAddress ||
-      addToken.repositoryId !== discoveredId);
+      (addToken.repositoryId !== undefined &&
+        addToken.repositoryId !== discoveredId));
   const repositoryTokenField = (
     <label>
       Repository personal access token
@@ -637,12 +643,6 @@ export default function App() {
             </button>
           </div>
         )}
-        {busy && (
-          <div className="busy" role="status">
-            <RefreshCw className="spin" size={15} />
-            {busy}
-          </div>
-        )}
         {!workspace ? (
           <div className="welcome">
             <div className="welcome-icon">
@@ -924,6 +924,14 @@ export default function App() {
             setAddToken(undefined);
           }}
         >
+          <div role="status" className={busy ? "busy" : undefined}>
+            {busy && (
+              <>
+                <RefreshCw aria-hidden="true" className="spin" size={15} />
+                {busy}
+              </>
+            )}
+          </div>
           {errorMessage && (
             <div className="alert error">
               <span role="alert">{errorMessage}</span>
@@ -1058,7 +1066,7 @@ export default function App() {
                 <div id="add-token-status" role="status">
                   {tokenDestinationChanged &&
                     (normalizedAddress
-                      ? `This token belongs to your previous repository choice. Restore that choice, or discard the token to enter another one or download ${token ? "with your account token" : "anonymously"}.`
+                      ? `This token belongs to your previous repository choice. ${addToken.address === normalizedAddress ? "The selected repository has a different identity." : `Restore ${addToken.address} to use it.`} Discard the token to enter another one or download ${token ? "with your account token" : "anonymously"}.`
                       : "Restore the repository address to use the token you entered.")}
                 </div>
                 <div className="dialog-actions">
@@ -1126,6 +1134,16 @@ export default function App() {
                             onClick={() => {
                               setAddress(r.full_name);
                               setDiscoveredRepository(r);
+                              if (
+                                addToken?.address ===
+                                  r.full_name.toLowerCase() &&
+                                addToken.repositoryId === undefined
+                              ) {
+                                setAddToken({
+                                  ...addToken,
+                                  repositoryId: r.id,
+                                });
+                              }
                               repositoryAddressInput.current?.focus();
                             }}
                           >

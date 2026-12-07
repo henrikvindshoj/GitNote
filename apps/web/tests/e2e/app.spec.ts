@@ -428,15 +428,26 @@ test("isolates repository tokens and applies changes on the next operation", asy
   const credentials: (string | undefined)[] = [];
   let rejectBlob = true;
   let rejectSync = true;
+  let releaseDownload!: () => void;
+  const pendingDownload = new Promise<void>((resolve) => {
+    releaseDownload = resolve;
+  });
+  let releaseSync!: () => void;
+  const pendingSync = new Promise<void>((resolve) => {
+    releaseSync = resolve;
+  });
   await mockGitHub(page);
   await page.route("https://api.github.com/**", async (route) => {
     const request = route.request();
     credentials.push(request.headers().authorization);
-    if (
-      (rejectBlob && request.url().endsWith("/git/blobs/blob2")) ||
-      (rejectSync && request.method() === "PATCH")
-    )
+    if (rejectBlob && request.url().endsWith("/git/blobs/blob2")) {
+      await pendingDownload;
       return route.fulfill({ status: 404, json: { message: repositoryToken } });
+    }
+    if (rejectSync && request.method() === "PATCH") {
+      await pendingSync;
+      return route.fulfill({ status: 404, json: { message: repositoryToken } });
+    }
     await route.fallback();
   });
   function expectCredentials(token: string, count: number) {
@@ -470,27 +481,31 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await add.first().click();
   await page.getByRole("button", { name: "Load repositories" }).click();
   const discovered = page.getByRole("button", { name: "writer/notes Private" });
+  const address = page.getByLabel("Repository address");
+  const tokenStatus = dialog.locator("#add-token-status");
+  await expect(tokenInput).toHaveAttribute("type", "password");
+  await address.fill("https://github.com/Writer/Notes.git");
+  await tokenInput.fill(repositoryToken);
   await discovered.click();
   await expect(discovered).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByLabel("Repository address")).toHaveValue(
-    "writer/notes",
-  );
-  await expect(page.getByLabel("Repository address")).toBeFocused();
+  await expect(address).toHaveValue("writer/notes");
+  await expect(address).toBeFocused();
+  await expect(tokenInput).toHaveValue(repositoryToken);
+  await expect(tokenInput).toBeEditable();
   expectCredentials(accountToken, 2);
 
-  await expect(tokenInput).toHaveAttribute("type", "password");
-  const address = page.getByLabel("Repository address");
-  await tokenInput.fill(repositoryToken);
   await address.fill("writer/");
   await expect(submitAdd).toBeDisabled();
-  await expect(dialog.getByRole("status")).toContainText(
-    "Restore the repository address",
-  );
+  await expect(tokenStatus).toContainText("Restore the repository address");
   await expect(tokenInput).toHaveValue(repositoryToken);
   await address.fill("https://github.com/Writer/Notes.git");
   await expect(tokenInput).toHaveValue(repositoryToken);
   await address.fill("writer/notes");
   await submitAdd.click();
+  await expect(
+    dialog.getByRole("status").filter({ hasText: "Downloading repository…" }),
+  ).toBeVisible();
+  releaseDownload();
   const error = dialog.getByRole("alert");
   await expect(error).toContainText("GitHub 404");
   await expect(error).not.toContainText(repositoryToken);
@@ -508,9 +523,13 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await page.getByRole("button", { name: "writer/other Public" }).click();
   await expect(tokenInput).toHaveValue(repositoryToken);
   await expect(tokenInput).not.toBeEditable();
-  await expect(dialog.getByRole("status")).toContainText(
-    "with your account token",
-  );
+  await expect(tokenStatus).toContainText("Restore writer/notes");
+  await expect(tokenStatus).toContainText("with your account token");
+  await address.fill("https://github.com/Writer/Notes.git");
+  await expect(tokenInput).toHaveValue(repositoryToken);
+  await expect(tokenInput).toBeEditable();
+  await expect(submitAdd).toBeEnabled();
+  await address.fill("writer/other");
   await expect(submitAdd).toBeDisabled();
   await address.press("Enter");
   expect(credentials).toEqual([]);
@@ -545,6 +564,10 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await page.getByLabel("Markdown source").fill("# Pending repository edit");
   await sync.click();
   await commit.click();
+  await expect(
+    dialog.getByRole("status").filter({ hasText: "Committing and syncing…" }),
+  ).toBeVisible();
+  releaseSync();
   await expect(error).toContainText("GitHub 404");
   await expect(error).not.toContainText(repositoryToken);
   expectCredentials(repositoryToken, 5);
@@ -641,6 +664,7 @@ test("rejects a stale discovery selection before downloading repository contents
   await page
     .getByLabel("Repository personal access token")
     .fill("test-repository-token");
+  await page.getByRole("button", { name: "writer/other Public" }).click();
   await page
     .getByLabel("Repository address")
     .fill("https://github.com/writer/notes.git");
