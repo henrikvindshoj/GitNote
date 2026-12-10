@@ -474,6 +474,10 @@ test("deletes, restores and syncs note deletions", async ({ page }) => {
     "A place for ideas",
   );
   await expect(change.locator(".diff > div").last()).toContainText("(Deleted)");
+  await expect(change.locator(".diff > div").last()).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
   await change.getByRole("button", { name: "Restore README.md" }).click();
   await expect(page.getByText("Everything is up to date.")).toBeVisible();
   await expect(badge).toHaveCount(0);

@@ -1076,7 +1076,7 @@ export default function App() {
                         aria-hidden="true"
                       />
                     </summary>
-                    <div className="diff">
+                    <div className="diff deleted">
                       <div>
                         <h3>Before</h3>
                         <pre>{d.base || "(Empty file)"}</pre>

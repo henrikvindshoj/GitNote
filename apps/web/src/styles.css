@@ -1020,6 +1020,9 @@ dialog {
 .diff > div + div {
   background: var(--success-surface);
 }
+.diff.deleted > div + div {
+  background: none;
+}
 .diff h3 {
   font-size: 10px;
   text-transform: uppercase;
