@@ -34,10 +34,6 @@ export interface Deletion {
   path: string;
   base: string;
 }
-export interface GitHubUser {
-  id: number;
-  login: string;
-}
 export interface Repository {
   id: number;
   full_name: string;
@@ -75,7 +71,7 @@ export function validateRepositoryFullName(value: string): RepositoryFullName {
 export class AmbiguousRepositoryAddressError extends Error {
   constructor() {
     super(
-      "This URL could refer to two repositories. Reselect the repository from the list or enter an unambiguous owner/repository address.",
+      "This URL could refer to two repositories. Enter the intended repository’s current owner/repository address.",
     );
   }
 }

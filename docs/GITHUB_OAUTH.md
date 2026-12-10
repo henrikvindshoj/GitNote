@@ -43,13 +43,13 @@ Run GitNote from Xcode with normal code signing enabled. A simulator build creat
 
 ## Web authentication
 
-The React client connects directly to GitHub’s REST API. It uses an account personal access token for discovery and as the default for repository operations.
+The React client connects directly to GitHub’s REST API. Each local copy has at most one optional personal access token, used for that copy’s download and sync. There is no account connection or repository discovery on web.
 
 1. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new).
-2. Select the repositories the browser client should access.
+2. Select only the one repository the token is for.
 3. Grant **Contents: Read and write** for sync, or read-only access for downloading notes. Required metadata access is included by GitHub.
-4. Paste the token in **GitHub account** and connect. GitNote validates it with the authenticated user endpoint.
+4. Paste the token in **Add repository**, or later in **Repository settings** using the gear in the header.
 
-Supply a repository token in **Add repository** or open **Repository settings** using the gear in the header. The repository token takes precedence for that copy’s download and sync. Clearing it restores account fallback. Public repositories can be downloaded without authentication. Branch protection and organization policies still apply to sync.
+Public repositories download anonymously. Sync needs the repository’s token. Branch protection and organization policies still apply to sync.
 
-Both kinds of token are held only in memory. Re-enter them after reloading the page. Disconnecting clears the account token and leaves local notes intact. Removing a local copy clears its repository token and downloaded content.
+Repository tokens are saved in this browser’s local storage until you clear the token in **Repository settings** or remove the local copy, so they survive reloads. A saved token is readable by any script that runs on the GitNote origin and by anyone with access to the browser profile. Use a fine-grained token limited to that one repository. Clearing a token in GitNote does not revoke it on GitHub; revoke it in GitHub’s token settings. If the browser blocks local storage, the token works until the page closes or reloads and GitNote reports that it could not be saved. Tokens are never stored with notes in IndexedDB or included in exports.

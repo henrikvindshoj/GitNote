@@ -529,7 +529,7 @@ describe("GitHub integration", () => {
         onResolved,
       ),
     ).rejects.toThrow(
-      /Close and reopen Add a repository.*current address.*token/,
+      /Close and reopen Add a repository.*current owner\/repository address.*token/,
     );
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       "https://api.github.com/repositories/1",
@@ -589,7 +589,9 @@ describe("GitHub integration", () => {
         "Writer",
         "writer@example.com",
       ),
-    ).rejects.toThrow("repository token");
+    ).rejects.toThrow(
+      "Set a repository token in Repository settings before syncing.",
+    );
     await expect(
       new GitHubClient("token", fetch).sync(workspace, "", "Writer", "bad"),
     ).rejects.toThrow("valid");
@@ -648,14 +650,4 @@ describe("GitHub integration", () => {
       expect(fetch).toHaveBeenCalledTimes(1);
     },
   );
-  it("paginates account repository discovery", async () => {
-    const fetch = transport([
-      Array.from({ length: 100 }, (_, id) => ({ id })),
-      [{ id: 101 }],
-    ]);
-    expect(await new GitHubClient("token", fetch).repositories()).toHaveLength(
-      101,
-    );
-    expect(fetch.mock.calls[1][0]).toContain("page=2");
-  });
 });

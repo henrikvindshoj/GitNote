@@ -56,7 +56,7 @@ Android's Storage Access Framework exposes document URIs, while JGit needs a fil
 ## Web layers
 
 ```text
-React repository/account UI + Tiptap editor
+React repository UI + Tiptap editor
                      |
                 App coordinator
                  /          \
@@ -76,13 +76,13 @@ The MVP pins SwiftGitX 0.4.x, which wraps libgit2 and supports Apple platforms t
 
 ## Security boundaries
 
-- iOS GitHub OAuth tokens live only in Keychain. Android credentials are encrypted under Android Keystore. Web personal access tokens live only in memory and are cleared on reload or close. Disconnecting clears the account token, and removing a local copy clears its repository token.
+- iOS GitHub OAuth tokens live only in Keychain. Android credentials are encrypted under Android Keystore. Web repository tokens (one optional fine-grained token per local copy) are saved in browser local storage, separate from notes in IndexedDB, until the token is cleared or the copy is removed. A saved token is readable by script running on the GitNote origin and by anyone with access to the browser profile. Clearing a token or removing a copy does not revoke the token on GitHub.
 - Push tokens are passed to libgit2 through an in-memory credential callback and are never persisted in Git configuration.
 - HTTP uses GitHub's HTTPS API and standard URLSession trust handling.
 - Git URLs and resolved origin/push URLs must match the expected HTTPS GitHub repository, with no credentials, query, or fragment. Authenticated redirects are disabled.
 - File enumeration skips hidden files and never presents `.git` internals for editing.
 - Note reads and writes walk directories using no-follow file descriptors. Hidden paths, symlinks, and non-regular or hard-linked files are rejected; writes publish atomically within the opened directory. Notes have a 2 MB limit.
 
-Web HTTP goes directly to `https://api.github.com`; credentials are attached only in an Authorization header. Private browser copies remain in IndexedDB after disconnecting. Browser storage is subject to eviction and is not a filesystem vault. See the [web guide](../apps/web/README.md) for limits and export behavior.
+Web HTTP goes directly to `https://api.github.com`; credentials are attached only in an Authorization header. Private browser copies remain in IndexedDB after their token is cleared. Browser storage is subject to eviction and is not a filesystem vault. See the [web guide](../apps/web/README.md) for limits and export behavior.
 
-Production web builds generate a `_headers` file from `apps/web/security-headers.ts`; Vite preview uses the same security policy without HSTS. A deployment must use a host that honors this file or configure equivalent response headers. Private local copies still require device/browser access controls; disconnect is not local-data deletion or remote token revocation.
+Production web builds generate a `_headers` file from `apps/web/security-headers.ts`; Vite preview uses the same security policy without HSTS. A deployment must use a host that honors this file or configure equivalent response headers. Private local copies and saved repository tokens still require device/browser access controls; clearing a token is not local-data deletion or remote token revocation.

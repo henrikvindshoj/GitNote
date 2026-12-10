@@ -3,7 +3,6 @@ import {
   isMarkdown,
   pendingDeletions,
   visiblePath,
-  type GitHubUser,
   type Repository,
   type RepositoryFullName,
   type TreeEntry,
@@ -37,7 +36,7 @@ export class GitHubRequestError extends Error {
 export class RepositoryIdentityError extends Error {
   constructor() {
     super(
-      "GitHub returned a different repository than expected. Close and reopen Add a repository. Enter the intended repository’s current address or select it from a refreshed list, then enter its token if needed.",
+      "GitHub returned a different repository than expected. Close and reopen Add a repository. Enter the intended repository’s current owner/repository address, then enter its token if needed.",
     );
   }
 }
@@ -78,19 +77,6 @@ export class GitHubClient {
     return response.json().catch(() => {
       throw new Error("GitHub returned an invalid response.");
     }) as Promise<T>;
-  }
-  user() {
-    return this.request<GitHubUser>("/user");
-  }
-  async repositories(): Promise<Repository[]> {
-    const repositories: Repository[] = [];
-    for (let page = 1; ; page++) {
-      const batch = await this.request<Repository[]>(
-        `/user/repos?per_page=100&sort=updated&page=${page}`,
-      );
-      repositories.push(...batch);
-      if (batch.length < 100) return repositories;
-    }
   }
   private repositoryByName(fullName: RepositoryFullName) {
     const path = `/repos/${fullName.split("/").map(segment).join("/")}`;
@@ -189,7 +175,7 @@ export class GitHubClient {
   ): Promise<Workspace> {
     if (!this.token)
       throw new Error(
-        "Set a repository token or connect your GitHub account before syncing.",
+        "Set a repository token in Repository settings before syncing.",
       );
     if (
       !message.trim() ||

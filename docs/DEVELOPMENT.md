@@ -43,7 +43,7 @@ npm run dev
 
 Use `npm test` for unit tests and `npm run build` for type checking and the production build. Run `npx playwright install chromium` followed by `npm run test:e2e` for browser tests. The web CI workflow runs these checks independently of iOS.
 
-The web client uses React, Tiptap, IndexedDB, and the GitHub REST API. Its production build caches the application shell for offline reopening. It needs no backend or OAuth client ID; private repositories and sync use a token held in memory for the current session. See the [web README](../apps/web/README.md) for authentication, deployment, supported workflows, and browser limits.
+The web client uses React, Tiptap, IndexedDB, and the GitHub REST API. Its production build caches the application shell for offline reopening. It needs no backend or OAuth client ID; private repositories and sync use one optional token per repository, saved in the browser's local storage. See the [web README](../apps/web/README.md) for authentication, deployment, supported workflows, and browser limits.
 
 ## Run the Android MVP
 
@@ -92,4 +92,4 @@ Android applies the same exact-remote and safe-path boundaries. OAuth and person
 
 CI runs signed iOS simulator XCTest, Android unit/build checks, browser tests, and npm advisory checks. The security assessment and remediation status are in [the security report](security/ASSESSMENT-2026-09-06.md).
 
-The web app uses a fine-grained token with repository Contents access, stored only in memory. Downloaded notes, including private notes, stay in IndexedDB after disconnecting. Pasted images are accepted only as PNG, JPEG, GIF, or WebP, identified by their file signature rather than the clipboard type or name, and are limited to 5 MB. Only relative paths inside the repository resolve to stored images, which render through `blob:` URLs; other image references are never fetched, and the content security policy is unchanged. See [web authentication](GITHUB_OAUTH.md#web-authentication).
+The web app uses one optional fine-grained token per repository with Contents access, saved in browser local storage where script on the GitNote origin or anyone with access to the browser profile can read it. Downloaded notes, including private notes, stay in IndexedDB after the token is cleared. Pasted images are accepted only as PNG, JPEG, GIF, or WebP, identified by their file signature rather than the clipboard type or name, and are limited to 5 MB. Only relative paths inside the repository resolve to stored images, which render through `blob:` URLs; other image references are never fetched, and the content security policy is unchanged. See [web authentication](GITHUB_OAUTH.md#web-authentication).
