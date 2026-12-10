@@ -44,7 +44,13 @@ import {
   type Workspace,
 } from "./model";
 import { GitHubClient, GitHubRequestError } from "./github";
-import { addImage, describeImage, pendingImages } from "./images";
+import {
+  addImage,
+  describeImage,
+  pendingImages,
+  repositoryImageEntry,
+  storeRepositoryImage,
+} from "./images";
 import { loadWorkspaces, removeWorkspace, saveWorkspace } from "./storage";
 import { readRepositoryToken, saveRepositoryToken } from "./tokens";
 import AppearanceSelect from "./AppearanceSelect";
@@ -479,6 +485,24 @@ export default function App() {
         setError(`Could not save to browser storage. ${exportUnsavedEdits}`);
       }
     });
+  }
+  // A failed fetch keeps the placeholder and stores nothing, so the next opening of the note tries again.
+  async function loadRepositoryImage(id: string, path: string) {
+    const copy = latestWorkspaces.current.find((w) => w.id === id);
+    const entry = copy && repositoryImageEntry(copy, path);
+    if (!entry) return false;
+    try {
+      const bytes = await new GitHubClient(
+        repositoryTokens.get(id) ?? "",
+      ).downloadBlob(id, entry.sha);
+      const current = latestWorkspaces.current.find((w) => w.id === id);
+      if (!current) return false;
+      const next = storeRepositoryImage(current, path, bytes);
+      if (next !== current) updateWorkspace(next);
+      return true;
+    } catch {
+      return false;
+    }
   }
   async function run(label: string, action: () => Promise<void>) {
     setBusy(label);
@@ -995,6 +1019,9 @@ export default function App() {
                             return null;
                           }
                         }}
+                        loadImage={(path) =>
+                          loadRepositoryImage(workspace.id, path)
+                        }
                         onDelete={() => openModal("delete")}
                       />
                     </>

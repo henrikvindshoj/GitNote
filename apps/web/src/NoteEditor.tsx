@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { EditorContent, useEditor } from "@tiptap/react";
+import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import Image from "@tiptap/extension-image";
@@ -39,6 +41,27 @@ const ImageParagraph = Paragraph.extend({
   },
 });
 
+// A transaction with this meta redraws every image node view, so a placeholder becomes an image once its bytes are stored, without touching the document or its history.
+const imageRefresh = new PluginKey<boolean>("imageRefresh");
+const ImageRefresh = new Plugin<boolean>({
+  key: imageRefresh,
+  state: {
+    init: () => false,
+    apply: (tr) => tr.getMeta(imageRefresh) === true,
+  },
+  props: {
+    decorations(state) {
+      if (!imageRefresh.getState(state)) return null;
+      const images: Decoration[] = [];
+      state.doc.descendants((node, pos) => {
+        if (node.type.name === "image")
+          images.push(Decoration.node(pos, pos + node.nodeSize, {}));
+      });
+      return DecorationSet.create(state.doc, images);
+    },
+  },
+});
+
 export function downloadText(
   name: string,
   content: string,
@@ -58,6 +81,7 @@ export default function NoteEditor({
   disabled,
   findImage,
   onPasteImage,
+  loadImage,
   onDelete,
 }: {
   note: Note;
@@ -65,11 +89,15 @@ export default function NoteEditor({
   disabled: boolean;
   findImage: (path: string) => LocalImage | undefined;
   onPasteImage: (bytes: Uint8Array) => string | null;
+  loadImage: (path: string) => Promise<boolean>;
   onDelete: () => void;
 }) {
-  const latest = useRef({ note, findImage, onPasteImage });
-  latest.current = { note, findImage, onPasteImage };
+  const latest = useRef({ note, findImage, onPasteImage, loadImage });
+  latest.current = { note, findImage, onPasteImage, loadImage };
   const imageUrls = useRef(new Map<string, string>());
+  // Each path is requested at most once while the note is open; reopening it tries again.
+  const requestedImages = useRef(new Set<string>());
+  const editorRef = useRef<Editor | null>(null);
   useEffect(() => {
     const urls = imageUrls.current;
     return () => {
@@ -77,7 +105,16 @@ export default function NoteEditor({
       urls.clear();
     };
   }, []);
-  // Only images stored in this workspace render, through blob: URLs; anything else is a placeholder that loads nothing.
+  function requestImage(path: string) {
+    if (requestedImages.current.has(path)) return;
+    requestedImages.current.add(path);
+    void latest.current.loadImage(path).then((stored) => {
+      const editor = editorRef.current;
+      if (stored && editor && !editor.isDestroyed)
+        editor.view.dispatch(editor.state.tr.setMeta(imageRefresh, true));
+    });
+  }
+  // Only images stored in this workspace render, through blob: URLs; anything else is a placeholder until its repository file is stored.
   function imageView(src: string, text: string) {
     const { alt, width } = imageWidth(text);
     const path = resolveImagePath(latest.current.note.path, src);
@@ -98,6 +135,7 @@ export default function NoteEditor({
       if (width !== null) img.width = width;
       return img;
     }
+    if (path) requestImage(path);
     const placeholder = document.createElement("span");
     placeholder.className = "image-placeholder";
     placeholder.setAttribute("role", "img");
@@ -122,12 +160,21 @@ export default function NoteEditor({
       Markdown,
       ImageParagraph,
       Image.extend({
-        addNodeView: () => (props) => ({
-          dom: imageView(
-            String(props.node.attrs.src ?? ""),
-            String(props.node.attrs.alt ?? ""),
-          ),
-        }),
+        addNodeView: () => (props) => {
+          const src = String(props.node.attrs.src ?? "");
+          const dom = imageView(src, String(props.node.attrs.alt ?? ""));
+          const path = resolveImagePath(latest.current.note.path, src);
+          return {
+            dom,
+            // Returning false makes ProseMirror build a new view, which replaces a placeholder whose image is now stored.
+            update: (node) =>
+              node.sameMarkup(props.node) &&
+              (dom instanceof HTMLImageElement ||
+                !path ||
+                !latest.current.findImage(path)),
+          };
+        },
+        addProseMirrorPlugins: () => [ImageRefresh],
       }).configure({ inline: true, allowBase64: false }),
     ],
     content: sourceRequired ? "" : note.content,
@@ -162,6 +209,7 @@ export default function NoteEditor({
     },
     onUpdate: ({ editor }) => onChange(editor.getMarkdown()),
   });
+  editorRef.current = editor;
   useEffect(() => {
     editor?.setEditable(!disabled, false);
   }, [editor, disabled]);

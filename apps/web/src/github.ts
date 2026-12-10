@@ -26,6 +26,16 @@ function base64(bytes: Uint8Array) {
   return btoa(binary);
 }
 
+type GitBlob = { content: string; encoding: string };
+// GitHub wraps base64 blob content across lines.
+function blobBytes(blob: GitBlob, name: string) {
+  if (blob.encoding !== "base64")
+    throw new Error(`Unsupported encoding for ${name}.`);
+  return Uint8Array.from(atob(blob.content.replace(/\s/g, "")), (char) =>
+    char.charCodeAt(0),
+  );
+}
+
 export class GitHubRequestError extends Error {
   constructor(readonly status: number) {
     const guidance = errorGuidance[status];
@@ -133,15 +143,9 @@ export class GitHubClient {
       notes.push(
         ...(await Promise.all(
           markdown.slice(start, start + 5).map(async (entry) => {
-            const blob = await this.request<{
-              content: string;
-              encoding: string;
-            }>(`${path}/git/blobs/${entry.sha}`);
-            if (blob.encoding !== "base64")
-              throw new Error(`Unsupported encoding for ${entry.path}.`);
-            const bytes = Uint8Array.from(
-              atob(blob.content.replace(/\s/g, "")),
-              (char) => char.charCodeAt(0),
+            const bytes = blobBytes(
+              await this.request<GitBlob>(`${path}/git/blobs/${entry.sha}`),
+              entry.path,
             );
             const content = new TextDecoder("utf-8", {
               fatal: true,
@@ -165,6 +169,15 @@ export class GitHubClient {
         .map((e) => e.path),
       updatedAt: new Date().toISOString(),
     };
+  }
+  // Bound to the repository ID and a blob SHA from the stored tree, so a note's text cannot choose what is fetched.
+  async downloadBlob(repositoryId: string, sha: string): Promise<Uint8Array> {
+    return blobBytes(
+      await this.request<GitBlob>(
+        `/repositories/${segment(repositoryId)}/git/blobs/${segment(sha)}`,
+      ),
+      sha,
+    );
   }
   async sync(
     workspace: Workspace,
