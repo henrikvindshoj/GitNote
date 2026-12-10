@@ -906,6 +906,103 @@ test("shows a placeholder for an image that is not stored and keeps its referenc
   expect(source).toContain("Done");
 });
 
+test("shows images at an Obsidian-style width and keeps the width in the Markdown", async ({
+  page,
+}) => {
+  const references = [
+    "![|200](images/photo.png)",
+    "![Small|50](images/photo.png)",
+    "![Huge|5000](images/photo.png)",
+    "![Missing|300](images/missing.png)",
+  ];
+  const content = `Intro\n\n${references.join("\n\n")}\n`;
+  await page.goto("/");
+  await page.evaluate(
+    async ({ content, png }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open("gitnote-web", 1);
+        request.onupgradeneeded = () =>
+          request.result.createObjectStore("workspaces", { keyPath: "id" });
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("workspaces", "readwrite");
+        tx.objectStore("workspaces").put({
+          id: "image-width-fixture",
+          fullName: "writer/images",
+          branch: "main",
+          head: "fixture",
+          tree: "fixture",
+          entries: [],
+          notes: [{ path: "photos.md", content, base: content }],
+          directories: ["images"],
+          images: [
+            {
+              path: "images/photo.png",
+              type: "image/png",
+              bytes: new Uint8Array(png),
+              synced: true,
+            },
+          ],
+          updatedAt: new Date().toISOString(),
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    },
+    { content, png },
+  );
+  await page.reload();
+  await page.getByRole("button", { name: /photos.md/ }).click();
+  await expect(
+    page.getByRole("button", { name: "Write", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".source-notice")).toHaveCount(0);
+  // ProseMirror adds a src-less separator img next to inline images.
+  const images = page.locator(".tiptap img:not(.ProseMirror-separator)");
+  await expect(images).toHaveCount(3);
+  await expect(images.nth(0)).toHaveAttribute("alt", "");
+  await expect(images.nth(0)).toHaveJSProperty("naturalWidth", 1);
+  const width = async (locator: Locator) =>
+    (await locator.boundingBox())?.width;
+  await expect.poll(() => width(images.nth(0))).toBe(200);
+  const small = page.getByRole("img", { name: "Small", exact: true });
+  await expect(small).toHaveAttribute("alt", "Small");
+  await expect.poll(() => width(small)).toBe(50);
+  const huge = page.getByRole("img", { name: "Huge", exact: true });
+  await expect(huge).toHaveAttribute("width", "5000");
+  const column = await page.locator(".tiptap").evaluate((element) => {
+    const style = getComputedStyle(element);
+    return (
+      element.clientWidth -
+      parseFloat(style.paddingLeft) -
+      parseFloat(style.paddingRight)
+    );
+  });
+  expect(column).toBeLessThan(5000);
+  expect(await width(huge)).toBeLessThanOrEqual(column);
+  const placeholder = page.locator(".tiptap .image-placeholder");
+  await expect(placeholder).toHaveText("Missing");
+  await expect(page.getByRole("img", { name: "Missing" })).toBeVisible();
+  await expect(page.getByText("No uncommitted changes")).toBeVisible();
+
+  await page.locator(".tiptap p", { hasText: "Intro" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" and more");
+  await expect(
+    page.getByText("Uncommitted changes", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  const source = await page.getByLabel("Markdown source").inputValue();
+  expect(source).toContain(`Intro and more\n\n${references.join("\n\n")}`);
+  await page.getByRole("button", { name: "Write", exact: true }).click();
+  await expect.poll(() => width(images.nth(0))).toBe(200);
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(page.getByLabel("Markdown source")).toHaveValue(source);
+});
+
 test("connects, discovers repositories, syncs one commit, and never persists the token", async ({
   page,
 }) => {

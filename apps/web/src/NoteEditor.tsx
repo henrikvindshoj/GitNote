@@ -19,7 +19,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { fileName, requiresSource, type LocalImage, type Note } from "./model";
-import { resolveImagePath } from "./images";
+import { imageWidth, resolveImagePath } from "./images";
 
 // Office apps put a rendered image beside the copied text; only take over pastes that carry no plain text.
 function pastedFile(data: DataTransfer | null) {
@@ -78,7 +78,8 @@ export default function NoteEditor({
     };
   }, []);
   // Only images stored in this workspace render, through blob: URLs; anything else is a placeholder that loads nothing.
-  function imageView(src: string, alt: string) {
+  function imageView(src: string, text: string) {
+    const { alt, width } = imageWidth(text);
     const path = resolveImagePath(latest.current.note.path, src);
     const image = path ? latest.current.findImage(path) : undefined;
     if (image) {
@@ -94,6 +95,7 @@ export default function NoteEditor({
       const img = document.createElement("img");
       img.src = url;
       img.alt = alt;
+      if (width !== null) img.width = width;
       return img;
     }
     const placeholder = document.createElement("span");
