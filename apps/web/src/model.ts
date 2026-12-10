@@ -10,6 +10,12 @@ export interface TreeEntry {
   sha: string;
   size?: number;
 }
+export interface LocalImage {
+  path: string;
+  type: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+  bytes: Uint8Array;
+  synced: boolean;
+}
 export interface Workspace {
   id: string;
   fullName: string;
@@ -20,6 +26,7 @@ export interface Workspace {
   entries: TreeEntry[];
   notes: Note[];
   directories: string[];
+  images?: LocalImage[];
   updatedAt: string;
 }
 export interface GitHubUser {
@@ -143,11 +150,31 @@ export function addPath(
   };
 }
 
+// A plain `![alt](dest)` round-trips through Write unchanged; titles, escapes and non-ASCII destinations may not.
+const simpleImage =
+  /^!\[[^[\]\\*_`<>\r\n]*\]\((?:(?![()<>"'\\])[\x21-\x7e])+\)/;
+function hasComplexImage(markdown: string): boolean {
+  for (
+    let index = markdown.indexOf("![");
+    index !== -1;
+    index = markdown.indexOf("![", index + 1)
+  ) {
+    if (
+      markdown[index - 1] === "[" ||
+      markdown[index - 1] === "\\" ||
+      !simpleImage.test(markdown.slice(index))
+    )
+      return true;
+  }
+  return false;
+}
+
 // These constructs are intentionally source-only so a rich-text round trip cannot silently discard them.
 export function requiresSource(markdown: string): boolean {
   return (
     /^\ufeff?(---|\+\+\+)\s*\r?\n/.test(markdown) ||
-    /<\/?[a-zA-Z!][^>]*>|!\[|^\s*\[[^\]]+\]:|^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[[ xX]\]|^\s*\|?.*\|.*\r?\n\s*\|?\s*:?-+/m.test(
+    hasComplexImage(markdown) ||
+    /<\/?[a-zA-Z!][^>]*>|^\s*\[[^\]]+\]:|^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[[ xX]\]|^\s*\|?.*\|.*\r?\n\s*\|?\s*:?-+/m.test(
       markdown,
     )
   );

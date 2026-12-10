@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
+import Image from "@tiptap/extension-image";
 import {
   Bold,
   Italic,
@@ -15,7 +16,13 @@ import {
   Minus,
   Download,
 } from "lucide-react";
-import { fileName, requiresSource, type Note } from "./model";
+import { fileName, requiresSource, type LocalImage, type Note } from "./model";
+import { resolveImagePath } from "./images";
+
+// Office apps put a rendered image beside the copied text; only take over pastes that carry no plain text.
+function pastedFile(data: DataTransfer | null) {
+  return data?.types.includes("text/plain") ? undefined : data?.files[0];
+}
 
 export function downloadText(
   name: string,
@@ -34,11 +41,52 @@ export default function NoteEditor({
   note,
   onChange,
   disabled,
+  findImage,
+  onPasteImage,
 }: {
   note: Note;
   onChange: (content: string) => void;
   disabled: boolean;
+  findImage: (path: string) => LocalImage | undefined;
+  onPasteImage: (bytes: Uint8Array) => string | null;
 }) {
+  const latest = useRef({ note, findImage, onPasteImage });
+  latest.current = { note, findImage, onPasteImage };
+  const imageUrls = useRef(new Map<string, string>());
+  useEffect(() => {
+    const urls = imageUrls.current;
+    return () => {
+      for (const url of urls.values()) URL.revokeObjectURL(url);
+      urls.clear();
+    };
+  }, []);
+  // Only images stored in this workspace render, through blob: URLs; anything else is a placeholder that loads nothing.
+  function imageView(src: string, alt: string) {
+    const path = resolveImagePath(latest.current.note.path, src);
+    const image = path ? latest.current.findImage(path) : undefined;
+    if (image) {
+      let url = imageUrls.current.get(image.path);
+      if (!url) {
+        url = URL.createObjectURL(
+          new Blob([image.bytes as Uint8Array<ArrayBuffer>], {
+            type: image.type,
+          }),
+        );
+        imageUrls.current.set(image.path, url);
+      }
+      const img = document.createElement("img");
+      img.src = url;
+      img.alt = alt;
+      return img;
+    }
+    const placeholder = document.createElement("span");
+    placeholder.className = "image-placeholder";
+    placeholder.setAttribute("role", "img");
+    placeholder.setAttribute("aria-label", alt || src);
+    placeholder.title = "This image is not stored on this device.";
+    placeholder.textContent = alt || src;
+    return placeholder;
+  }
   const sourceRequired = requiresSource(note.content);
   const [source, setSource] = useState(sourceRequired);
   useEffect(() => {
@@ -52,6 +100,14 @@ export default function NoteEditor({
         link: { openOnClick: false, protocols: ["https", "http", "mailto"] },
       }),
       Markdown,
+      Image.extend({
+        addNodeView: () => (props) => ({
+          dom: imageView(
+            String(props.node.attrs.src ?? ""),
+            String(props.node.attrs.alt ?? ""),
+          ),
+        }),
+      }).configure({ inline: true, allowBase64: false }),
     ],
     content: sourceRequired ? "" : note.content,
     contentType: "markdown",
@@ -62,6 +118,25 @@ export default function NoteEditor({
         role: "textbox",
         "aria-multiline": "true",
         spellcheck: "true",
+      },
+      handlePaste: (view, event) => {
+        const file = pastedFile(event.clipboardData);
+        if (!file) return false;
+        void file.arrayBuffer().then((buffer) => {
+          const reference = latest.current.onPasteImage(new Uint8Array(buffer));
+          if (reference && !view.isDestroyed)
+            view.dispatch(
+              view.state.tr
+                .replaceSelectionWith(
+                  view.state.schema.nodes.image.create({
+                    src: reference,
+                    alt: "",
+                  }),
+                )
+                .scrollIntoView(),
+            );
+        });
+        return true;
       },
     },
     onUpdate: ({ editor }) => onChange(editor.getMarkdown()),
@@ -241,7 +316,7 @@ export default function NoteEditor({
       {sourceRequired && (
         <p className="source-notice">
           This note uses advanced Markdown. Source editing preserves its front
-          matter, HTML, images, tables, or task lists.
+          matter, HTML, tables, task lists, reference links, or complex images.
         </p>
       )}
       <div className="document-scroll">
@@ -253,6 +328,23 @@ export default function NoteEditor({
             value={note.content}
             disabled={disabled}
             onChange={(e) => onChange(e.target.value)}
+            onPaste={(event) => {
+              const file = pastedFile(event.clipboardData);
+              if (!file || disabled) return;
+              event.preventDefault();
+              const textarea = event.currentTarget;
+              void file.arrayBuffer().then((buffer) => {
+                const reference = onPasteImage(new Uint8Array(buffer));
+                if (!reference) return;
+                textarea.setRangeText(
+                  `![](${reference})`,
+                  textarea.selectionStart,
+                  textarea.selectionEnd,
+                  "end",
+                );
+                onChange(textarea.value);
+              });
+            }}
           />
         ) : (
           <EditorContent editor={editor} />

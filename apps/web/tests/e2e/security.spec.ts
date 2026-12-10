@@ -71,6 +71,45 @@ for (const [index, content] of payloads.entries()) {
   });
 }
 
+test("a relative image with no stored file loads nothing", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(request.url()));
+  await page.goto("/");
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("gitnote-web", 1);
+      request.onupgradeneeded = () =>
+        request.result.createObjectStore("workspaces", { keyPath: "id" });
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("workspaces", "readwrite");
+      const content = "![x](images/a.png)\n";
+      tx.objectStore("workspaces").put({
+        id: "security-fixture",
+        fullName: "test/security",
+        branch: "main",
+        head: "fixture",
+        tree: "fixture",
+        entries: [],
+        notes: [{ path: "payload.md", content, base: content }],
+        directories: [],
+        updatedAt: new Date().toISOString(),
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  });
+  await page.reload();
+  await page.getByRole("button", { name: /payload.md/ }).click();
+  await expect(page.locator(".tiptap .image-placeholder")).toHaveText("x");
+  await expect(page.locator(".editor-pane img")).toHaveCount(0);
+  await page.waitForLoadState("networkidle");
+  expect(requests.filter((url) => url.includes("/images/"))).toEqual([]);
+});
+
 test("production preview enforces headers and blocks executable inline content", async ({
   page,
   request,

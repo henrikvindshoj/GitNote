@@ -105,7 +105,6 @@ describe("repository addresses and paths", () => {
   });
   it.each([
     "---\ntitle: Hello\n---\n",
-    "![image](photo.png)",
     "<script>alert(1)</script>",
     "- [ ] Task",
     "1. [ ] Ordered task",
@@ -115,6 +114,29 @@ describe("repository addresses and paths", () => {
     "| A | B |\n| --- | --- |\n| 1 | 2 |",
   ])("uses source for unsupported constructs: %s", (value) =>
     expect(requiresSource(value)).toBe(true),
+  );
+  it.each([
+    '![a](b.png "title")',
+    "![a][ref]",
+    "[![a](b.png)](https://x)",
+    "![a\\]b](c.png)",
+    "![a](<b c.png>)",
+    "![a](ø.png)",
+    "![a*b](c.png)",
+    "\\![a](b.png)",
+    "![a](b.png",
+    "Fine ![a](b.png) but ![c][d]",
+  ])("uses source for complex images: %s", (value) =>
+    expect(requiresSource(value)).toBe(true),
+  );
+  it.each([
+    "![](images/Pasted%20image%2020231119174824.png)",
+    "Text ![alt](a.png) more",
+    "# Hi\n\n![a](x/y.gif)",
+    "![image](photo.png)",
+    "![tracking](https://attacker.invalid/pixel)",
+  ])("allows simple images in Write: %s", (value) =>
+    expect(requiresSource(value)).toBe(false),
   );
   it("allows common rich Markdown", () =>
     expect(

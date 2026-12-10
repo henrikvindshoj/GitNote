@@ -22,7 +22,143 @@ function transport(responses: unknown[]) {
       }),
   );
 }
+const png = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 255, 128, 7,
+]);
+const image = {
+  path: "images/Pasted image 20231119174824.png",
+  type: "image/png" as const,
+  bytes: png,
+  synced: false,
+};
 describe("GitHub integration", () => {
+  it("uploads pending images as blobs and commits them with the notes", async () => {
+    const fetch = transport([
+      repository,
+      { object: { sha: "old" } },
+      { sha: "imageblob" },
+      { sha: "newtree" },
+      { sha: "newcommit" },
+      {},
+    ]);
+    const result = await new GitHubClient("token", fetch).sync(
+      { ...workspace, images: [image] },
+      "Update",
+      "Writer",
+      "writer@example.com",
+    );
+    expect(
+      fetch.mock.calls.map(([url, request]) => [url, request?.method]),
+    ).toEqual([
+      ["https://api.github.com/repositories/1", "GET"],
+      [
+        "https://api.github.com/repositories/1/git/ref/heads/notes%2Fmain",
+        "GET",
+      ],
+      ["https://api.github.com/repositories/1/git/blobs", "POST"],
+      ["https://api.github.com/repositories/1/git/trees", "POST"],
+      ["https://api.github.com/repositories/1/git/commits", "POST"],
+      [
+        "https://api.github.com/repositories/1/git/refs/heads/notes%2Fmain",
+        "PATCH",
+      ],
+    ]);
+    const blob = JSON.parse(fetch.mock.calls[2][1]!.body as string);
+    expect(blob.encoding).toBe("base64");
+    expect(Object.keys(blob).sort()).toEqual(["content", "encoding"]);
+    expect(Uint8Array.from(Buffer.from(blob.content, "base64"))).toEqual(png);
+    expect(JSON.parse(fetch.mock.calls[3][1]!.body as string)).toEqual({
+      base_tree: "base",
+      tree: [
+        {
+          path: "hello.md",
+          mode: "100644",
+          type: "blob",
+          content: "# Changed 🌱",
+        },
+        {
+          path: "images/Pasted image 20231119174824.png",
+          mode: "100644",
+          type: "blob",
+          sha: "imageblob",
+        },
+      ],
+    });
+    expect(result.images).toEqual([{ ...image, synced: true }]);
+    expect(result.notes[0].base).toBe("# Changed 🌱");
+  });
+  it("syncs a pending image without note changes and encodes large images", async () => {
+    const large = new Uint8Array(5 * 1024 * 1024);
+    large.set(png);
+    large[large.length - 1] = 42;
+    const fetch = transport([
+      repository,
+      { object: { sha: "old" } },
+      { sha: "imageblob" },
+      { sha: "newtree" },
+      { sha: "newcommit" },
+      {},
+    ]);
+    const result = await new GitHubClient("token", fetch).sync(
+      {
+        ...workspace,
+        notes: [{ path: "hello.md", content: "# Hello", base: "# Hello" }],
+        images: [
+          { ...image, path: "old.png", synced: true },
+          { ...image, bytes: large },
+        ],
+      },
+      "Update",
+      "Writer",
+      "writer@example.com",
+    );
+    const blob = JSON.parse(fetch.mock.calls[2][1]!.body as string);
+    expect(Buffer.from(blob.content, "base64").equals(Buffer.from(large))).toBe(
+      true,
+    );
+    expect(JSON.parse(fetch.mock.calls[3][1]!.body as string).tree).toEqual([
+      {
+        path: "images/Pasted image 20231119174824.png",
+        mode: "100644",
+        type: "blob",
+        sha: "imageblob",
+      },
+    ]);
+    expect(result.images?.every((i) => i.synced)).toBe(true);
+    expect(result.head).toBe("newcommit");
+  });
+  it("makes no request when nothing changed and syncs a legacy workspace as before", async () => {
+    const idle = transport([]);
+    const clean = {
+      ...workspace,
+      notes: [{ path: "hello.md", content: "# Hello", base: "# Hello" }],
+      images: [{ ...image, synced: true }],
+    };
+    expect(
+      await new GitHubClient("token", idle).sync(
+        clean,
+        "Update",
+        "Writer",
+        "writer@example.com",
+      ),
+    ).toBe(clean);
+    expect(idle).not.toHaveBeenCalled();
+    const fetch = transport([
+      repository,
+      { object: { sha: "old" } },
+      { sha: "newtree" },
+      { sha: "newcommit" },
+      {},
+    ]);
+    const result = await new GitHubClient("token", fetch).sync(
+      workspace,
+      "Update",
+      "Writer",
+      "writer@example.com",
+    );
+    expect(fetch).toHaveBeenCalledTimes(5);
+    expect("images" in result).toBe(false);
+  });
   it("commits all changes over the base tree, then updates the branch without force", async () => {
     const fetch = transport([
       repository,

@@ -32,8 +32,9 @@ Use **Appearance** in the sidebar to choose **System**, **Light**, or **Dark**. 
 3. Optionally connect in **GitHub account** to load and select repositories in **Add repository**. GitNote uses the account token for discovery and for repositories without an override.
 4. Browse folders, search the current folder, and create Markdown notes or nested folders. Existing `.md` and `.markdown` files are downloaded completely before a working copy is added.
 5. Write with the formatting toolbar or switch to **Source**. Edits save automatically in IndexedDB. **Changes** shows added/modified notes and their before/after text.
-6. **Sync changes** creates one GitHub commit with all changed notes, the commit message, and author details you supply. Sync does not pull or merge.
-7. Download an individual Markdown file or export all local note paths, bodies, and folders as JSON. Removing a local copy requires confirmation and never deletes the GitHub repository.
+6. Paste a PNG, JPEG, GIF, or WebP image (up to 5 MB) in **Write** or **Source**. GitNote saves it as `images/Pasted image YYYYMMDDHHmmss.png` in the note's folder and inserts a relative reference such as `![](images/Pasted%20image%2020231119174824.png)`. Clipboard content that also carries plain text, such as cells copied from a spreadsheet, pastes as text. Pasting works offline, and **Changes** lists the image as an added file.
+7. **Sync changes** creates one GitHub commit with all changed notes and pasted images, the commit message, and author details you supply. Sync does not pull or merge.
+8. Download an individual Markdown file or export all local note paths, bodies, and folders as JSON. Removing a local copy requires confirmation and never deletes the GitHub repository.
 
 Use **Repository settings** (the gear in the header) to set, replace, or clear its token, even offline. Clearing a repository token restores account fallback. A rejected token fails the operation with the credential you selected.
 
@@ -57,7 +58,9 @@ If you only want to download and read repositories, **Contents: Read-only** is s
 - Once the production app has loaded and its service worker is ready, it can reopen and edit downloaded notes offline. Network access is required to connect, download, discover repositories, or sync.
 - Browser site data can be cleared or evicted. Use exports and GitHub sync for durable backups. Storage failures are reported; do not close the tab before downloading affected edits.
 - One tab per origin may edit at a time using the Web Locks API. A second tab asks you to close the first and reload. Browsers without Web Locks should be used with one GitNote tab.
-- Merely opening a note does not rewrite its Markdown. Rich editing can normalize whitespace and Markdown syntax. Front matter, HTML, images, tables, reference definitions, and task lists open in source mode to avoid a lossy rich-text conversion. These constructs remain editable as text; relative images are not rendered.
+- Merely opening a note does not rewrite its Markdown. Rich editing can normalize whitespace and Markdown syntax. Front matter, HTML, tables, reference definitions, task lists, and image forms that could change on a round trip (titles, reference-style or linked images, escaped alt text, non-ASCII paths) open in source mode to avoid a lossy rich-text conversion. These constructs remain editable as text.
+- Simple images such as `![alt](images/photo.png)` open in **Write** and keep their reference text unchanged. They render when the image was pasted on this device and is stored in IndexedDB. Repository images that were not pasted on this device, missing files, absolute URLs, and paths outside the repository show a placeholder with the alt text or path and are never fetched.
+- The JSON export and single-note Markdown download do not include images.
 - All non-Markdown files remain in the remote base tree. Hidden paths, symlinks, and submodules are not presented as editable notes. Empty folders remain local until they contain a committed note.
 - Sync checks the branch head and updates it without force. A changed remote branch or rejected update leaves local edits intact. Export and reconcile externally, then remove and re-add the copy to obtain a fresh snapshot. There is no pull, branch switching, conflict resolution, selective staging, note deletion, or note renaming yet.
 - If a network response is lost after GitHub accepts a commit, check GitHub before retrying. The app may still show local changes; it will refuse to overwrite the now-advanced remote branch.
@@ -73,13 +76,14 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Unit tests cover path validation, collisions, dirty state, IndexedDB persistence, UTF-8 downloads, API pagination, commit construction, and rejected writes. Playwright tests use a mocked GitHub API and a real production build to cover rich/source editing, persistence, folders, discovery, sync, mobile navigation, removal, offline reloads, rejected syncs, storage failures, and protection against competing tabs. They never write to a real repository.
+Unit tests cover path validation, collisions, dirty state, IndexedDB persistence, UTF-8 downloads, API pagination, commit construction, image type detection, naming and path resolution, image blob uploads, and rejected writes. Playwright tests use a mocked GitHub API and a real production build to cover rich/source editing, pasting and rendering images, persistence, folders, discovery, sync, mobile navigation, removal, offline reloads, rejected syncs, storage failures, and protection against competing tabs. They never write to a real repository.
 
 ## Code layout
 
 - `src/App.tsx`: repository/account UI and local state coordination.
 - `src/NoteEditor.tsx`: Tiptap rich Markdown editor, source editing, and file downloads.
 - `src/model.ts`: platform-specific models, path validation, and change detection.
+- `src/images.ts`: pasted image type checks, naming, storage in the workspace, and relative path resolution.
 - `src/storage.ts`: transactional IndexedDB persistence.
 - `src/github.ts`: GitHub REST download and optimistic commit/update adapter.
 - `vite.config.ts`: React build and offline application shell.

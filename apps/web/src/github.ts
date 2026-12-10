@@ -8,6 +8,7 @@ import {
   type TreeEntry,
   type Workspace,
 } from "./model";
+import { pendingImages } from "./images";
 const API = "https://api.github.com";
 const errorGuidance: Partial<Record<number, string>> = {
   401: "GitHub rejected the token. Check that it is valid.",
@@ -16,6 +17,14 @@ const errorGuidance: Partial<Record<number, string>> = {
   422: "GitHub could not apply the request. Check the branch and repository rules.",
 };
 const segment = encodeURIComponent;
+
+// Chunk the conversion so a large image cannot overflow the call stack.
+function base64(bytes: Uint8Array) {
+  let binary = "";
+  for (let start = 0; start < bytes.length; start += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000));
+  return btoa(binary);
+}
 
 export class GitHubRequestError extends Error {
   constructor(readonly status: number) {
@@ -188,7 +197,8 @@ export class GitHubClient {
     )
       throw new Error("Enter a commit message, author name, and valid email.");
     const changed = changes(workspace);
-    if (!changed.length) return workspace;
+    const images = pendingImages(workspace);
+    if (!changed.length && !images.length) return workspace;
     const repository = await this.repositoryById(workspace.id);
     if (String(repository.id) !== workspace.id)
       throw new Error(
@@ -205,19 +215,36 @@ export class GitHubClient {
       throw new Error(
         "The remote branch has changed. Your edits are safe locally. Export your edits and reconcile them outside GitNote before adding a fresh copy.",
       );
+    const blobs: TreeEntry[] = [];
+    for (const image of images) {
+      const blob = await this.request<{ sha: string }>(
+        `${path}/git/blobs`,
+        "POST",
+        { content: base64(image.bytes), encoding: "base64" },
+      );
+      blobs.push({
+        path: image.path,
+        mode: "100644",
+        type: "blob",
+        sha: blob.sha,
+      });
+    }
     const tree = await this.request<{ sha: string }>(
       `${path}/git/trees`,
       "POST",
       {
         base_tree: workspace.tree,
-        tree: changed.map((note) => ({
-          path: note.path,
-          mode:
-            workspace.entries.find((entry) => entry.path === note.path)?.mode ??
-            "100644",
-          type: "blob",
-          content: note.content,
-        })),
+        tree: [
+          ...changed.map((note) => ({
+            path: note.path,
+            mode:
+              workspace.entries.find((entry) => entry.path === note.path)
+                ?.mode ?? "100644",
+            type: "blob",
+            content: note.content,
+          })),
+          ...blobs,
+        ],
       },
     );
     const commit = await this.request<{ sha: string }>(
@@ -238,6 +265,9 @@ export class GitHubClient {
       head: commit.sha,
       tree: tree.sha,
       notes: workspace.notes.map((note) => ({ ...note, base: note.content })),
+      ...(workspace.images && {
+        images: workspace.images.map((image) => ({ ...image, synced: true })),
+      }),
       updatedAt: new Date().toISOString(),
     };
   }
