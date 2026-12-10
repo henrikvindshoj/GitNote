@@ -892,7 +892,9 @@ test("shows a placeholder for an image that is not stored and keeps its referenc
   const placeholder = page.locator(".tiptap .image-placeholder");
   await expect(placeholder).toHaveText("Diagram");
   await expect(page.getByRole("img", { name: "Diagram" })).toBeVisible();
-  await expect(page.locator(".editor-pane img")).toHaveCount(0);
+  await expect(
+    page.locator(".editor-pane img:not(.ProseMirror-separator)"),
+  ).toHaveCount(0);
   await page.getByRole("textbox", { name: "Note content" }).click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.press("Enter");

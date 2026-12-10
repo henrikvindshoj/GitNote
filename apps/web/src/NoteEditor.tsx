@@ -3,6 +3,7 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import Image from "@tiptap/extension-image";
+import Paragraph from "@tiptap/extension-paragraph";
 import {
   Bold,
   Italic,
@@ -24,6 +25,19 @@ import { resolveImagePath } from "./images";
 function pastedFile(data: DataTransfer | null) {
   return data?.types.includes("text/plain") ? undefined : data?.files[0];
 }
+
+// Images are inline, so a paragraph holding only an image stays a paragraph; Tiptap unwraps it into the document, where edits merge neighbouring images.
+const ImageParagraph = Paragraph.extend({
+  parseMarkdown(token, helpers) {
+    return token.tokens?.length === 1 && token.tokens[0].type === "image"
+      ? helpers.createNode(
+          "paragraph",
+          undefined,
+          helpers.parseInline(token.tokens),
+        )
+      : this.parent!(token, helpers);
+  },
+});
 
 export function downloadText(
   name: string,
@@ -100,9 +114,11 @@ export default function NoteEditor({
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
+        paragraph: false,
         link: { openOnClick: false, protocols: ["https", "http", "mailto"] },
       }),
       Markdown,
+      ImageParagraph,
       Image.extend({
         addNodeView: () => (props) => ({
           dom: imageView(
