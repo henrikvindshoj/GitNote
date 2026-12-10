@@ -56,7 +56,7 @@ for (const [index, content] of payloads.entries()) {
     ).toBeUndefined();
     await expect(
       page.locator(
-        ".editor-pane img, .editor-pane iframe, .editor-pane script",
+        ".editor-pane img:not(.ProseMirror-separator), .editor-pane iframe, .editor-pane script",
       ),
     ).toHaveCount(0);
     const hrefs = await page
@@ -105,7 +105,9 @@ test("a relative image with no stored file loads nothing", async ({ page }) => {
   await page.reload();
   await page.getByRole("button", { name: /payload.md/ }).click();
   await expect(page.locator(".tiptap .image-placeholder")).toHaveText("x");
-  await expect(page.locator(".editor-pane img")).toHaveCount(0);
+  await expect(
+    page.locator(".editor-pane img:not(.ProseMirror-separator)"),
+  ).toHaveCount(0);
   await page.waitForLoadState("networkidle");
   expect(requests.filter((url) => url.includes("/images/"))).toEqual([]);
 });

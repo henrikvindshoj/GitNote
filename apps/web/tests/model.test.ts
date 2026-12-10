@@ -223,6 +223,8 @@ describe("source mode", () => {
     "# Hi\n\n![a](x/y.gif)",
     "![image](photo.png)",
     "![tracking](https://attacker.invalid/pixel)",
+    "![|800](images/Pasted%20image%2020241024171843.png)",
+    "![A diagram|300](images/a.png)",
   ])("allows simple images in Write: %s", (value) =>
     expect(requiresSource(value)).toBe(false),
   );

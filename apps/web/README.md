@@ -59,7 +59,7 @@ If you only want to download and read repositories, **Contents: Read-only** is s
 - Browser site data can be cleared or evicted. Use exports and GitHub sync for durable backups. Storage failures are reported; do not close the tab before downloading affected edits.
 - One tab per origin may edit at a time using the Web Locks API. A second tab asks you to close the first and reload. Browsers without Web Locks should be used with one GitNote tab.
 - Merely opening a note does not rewrite its Markdown. Rich editing can normalize whitespace and Markdown syntax. Front matter, HTML, tables, reference definitions, task lists, and image forms that could change on a round trip (titles, reference-style or linked images, escaped alt text, non-ASCII paths) open in source mode to avoid a lossy rich-text conversion. These constructs remain editable as text.
-- Simple images such as `![alt](images/photo.png)` open in **Write** and keep their reference text unchanged. They render when the image was pasted on this device and is stored in IndexedDB. Repository images that were not pasted on this device, missing files, absolute URLs, and paths outside the repository show a placeholder with the alt text or path and are never fetched.
+- Simple images such as `![alt](images/photo.png)` open in **Write** and keep their reference text unchanged. They render when the image was pasted on this device and is stored in IndexedDB. Repository images that were not pasted on this device, missing files, absolute URLs, and paths outside the repository show a placeholder with the alt text or path and are never fetched. An Obsidian-style width suffix such as `![|800](images/photo.png)` or `![Diagram|300](images/photo.png)` displays the image that many pixels wide, capped to the editor width with its aspect ratio kept; the Markdown is not changed.
 - The JSON export and single-note Markdown download do not include images.
 - All non-Markdown files remain in the remote base tree. Hidden paths, symlinks, and submodules are not presented as editable notes. Empty folders remain local until they contain a committed note.
 - Sync checks the branch head and updates it without force. A changed remote branch or rejected update leaves local edits intact. Export and reconcile externally, then remove and re-add the copy to obtain a fresh snapshot. There is no pull, branch switching, conflict resolution, selective staging, or note renaming yet.
@@ -76,7 +76,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Unit tests cover path validation, collisions, dirty state, IndexedDB persistence, saved repository tokens, UTF-8 downloads, commit construction, image type detection, naming and path resolution, image blob uploads, note deletion and restore, deletion commits, and rejected writes. Playwright tests use a mocked GitHub API and a real production build to cover rich/source editing, pasting and rendering images, persistence, folders, saved repository tokens, sync, mobile navigation, removal, note deletion and restore, offline reloads, rejected syncs, storage failures, and protection against competing tabs. They never write to a real repository.
+Unit tests cover path validation, collisions, dirty state, IndexedDB persistence, saved repository tokens, UTF-8 downloads, commit construction, image type detection, naming, path resolution and width parsing, image blob uploads, note deletion and restore, deletion commits, and rejected writes. Playwright tests use a mocked GitHub API and a real production build to cover rich/source editing, pasting and rendering images, persistence, folders, saved repository tokens, sync, mobile navigation, removal, note deletion and restore, offline reloads, rejected syncs, storage failures, and protection against competing tabs. They never write to a real repository.
 
 ## Code layout
 
@@ -84,7 +84,7 @@ Unit tests cover path validation, collisions, dirty state, IndexedDB persistence
 - `src/tokens.ts`: saved repository tokens in browser local storage.
 - `src/NoteEditor.tsx`: Tiptap rich Markdown editor, source editing, and file downloads.
 - `src/model.ts`: platform-specific models, path validation, change detection, and pending note deletions.
-- `src/images.ts`: pasted image type checks, naming, storage in the workspace, and relative path resolution.
+- `src/images.ts`: pasted image type checks, naming, storage in the workspace, relative path resolution, and Obsidian-style width suffixes.
 - `src/storage.ts`: transactional IndexedDB persistence.
 - `src/github.ts`: GitHub REST download and optimistic commit/update adapter.
 - `vite.config.ts`: React build and offline application shell.

@@ -132,6 +132,15 @@ export function resolveImagePath(notePath: string, src: string) {
   }
 }
 
+// Obsidian's `![alt|800](...)` width suffix: only the last `|` counts, and only when digits run to the end.
+export function imageWidth(alt: string): { alt: string; width: number | null } {
+  const match = /^(.*)\|(\d+)$/s.exec(alt);
+  const width = match ? Number(match[2]) : 0;
+  return match && width > 0 && Number.isSafeInteger(width)
+    ? { alt: match[1], width }
+    : { alt, width: null };
+}
+
 export const pendingImages = (workspace: Workspace) =>
   (workspace.images ?? []).filter((image) => !image.synced);
 
