@@ -3,6 +3,7 @@ import {
   addImage,
   describeImage,
   imageType,
+  imageWidth,
   pastedImageName,
   pendingImages,
   resolveImagePath,
@@ -187,4 +188,29 @@ describe("image path resolution", () => {
     expect(resolveImagePath("README.md", "images/a.png")).toBe("images/a.png");
     expect(resolveImagePath("README.md", "../a.png")).toBeNull();
   });
+});
+
+describe("image width", () => {
+  it.each([
+    ["|800", "", 800],
+    ["A diagram|300", "A diagram", 300],
+    ["a|b|300", "a|b", 300],
+    ["|0800", "", 800],
+  ])("reads the width suffix in %s", (alt, rest, width) =>
+    expect(imageWidth(alt)).toEqual({ alt: rest, width }),
+  );
+  it.each([
+    "|0",
+    "|abc",
+    "|80%",
+    "|800x600",
+    "a|b",
+    "|800 ",
+    "800",
+    "|",
+    "",
+    "|99999999999999999999",
+  ])("keeps %j as plain alt text", (alt) =>
+    expect(imageWidth(alt)).toEqual({ alt, width: null }),
+  );
 });

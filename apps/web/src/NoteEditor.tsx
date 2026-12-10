@@ -3,6 +3,7 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import Image from "@tiptap/extension-image";
+import Paragraph from "@tiptap/extension-paragraph";
 import {
   Bold,
   Italic,
@@ -18,12 +19,25 @@ import {
   Trash2,
 } from "lucide-react";
 import { fileName, requiresSource, type LocalImage, type Note } from "./model";
-import { resolveImagePath } from "./images";
+import { imageWidth, resolveImagePath } from "./images";
 
 // Office apps put a rendered image beside the copied text; only take over pastes that carry no plain text.
 function pastedFile(data: DataTransfer | null) {
   return data?.types.includes("text/plain") ? undefined : data?.files[0];
 }
+
+// Images are inline, so a paragraph holding only an image stays a paragraph; Tiptap unwraps it into the document, where edits merge neighbouring images.
+const ImageParagraph = Paragraph.extend({
+  parseMarkdown(token, helpers) {
+    return token.tokens?.length === 1 && token.tokens[0].type === "image"
+      ? helpers.createNode(
+          "paragraph",
+          undefined,
+          helpers.parseInline(token.tokens),
+        )
+      : this.parent!(token, helpers);
+  },
+});
 
 export function downloadText(
   name: string,
@@ -64,7 +78,8 @@ export default function NoteEditor({
     };
   }, []);
   // Only images stored in this workspace render, through blob: URLs; anything else is a placeholder that loads nothing.
-  function imageView(src: string, alt: string) {
+  function imageView(src: string, text: string) {
+    const { alt, width } = imageWidth(text);
     const path = resolveImagePath(latest.current.note.path, src);
     const image = path ? latest.current.findImage(path) : undefined;
     if (image) {
@@ -80,6 +95,7 @@ export default function NoteEditor({
       const img = document.createElement("img");
       img.src = url;
       img.alt = alt;
+      if (width !== null) img.width = width;
       return img;
     }
     const placeholder = document.createElement("span");
@@ -100,9 +116,11 @@ export default function NoteEditor({
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
+        paragraph: false,
         link: { openOnClick: false, protocols: ["https", "http", "mailto"] },
       }),
       Markdown,
+      ImageParagraph,
       Image.extend({
         addNodeView: () => (props) => ({
           dom: imageView(
