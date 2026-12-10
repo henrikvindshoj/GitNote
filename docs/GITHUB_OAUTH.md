@@ -43,11 +43,11 @@ Run GitNote from Xcode with normal code signing enabled. A simulator build creat
 
 ## Web authentication
 
-The React client connects directly to GitHub’s REST API. Each local copy has at most one optional personal access token, used for that copy’s download and sync. There is no account connection or repository discovery on web.
+The React client connects directly to GitHub’s REST API. Each local copy has at most one optional personal access token, used for that copy’s download and sync, and to load images from the repository that its notes show. There is no account connection or repository discovery on web.
 
 1. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new).
 2. Select only the one repository the token is for.
-3. Grant **Contents: Read and write** for sync, or read-only access for downloading notes. Required metadata access is included by GitHub.
+3. Grant **Contents: Read and write** for sync, or read-only access for downloading notes and loading their images. Required metadata access is included by GitHub.
 4. Paste the token in **Add repository**, or later in **Repository settings** using the gear in the header.
 
 Public repositories download anonymously. Sync needs the repository’s token. Branch protection and organization policies still apply to sync.
