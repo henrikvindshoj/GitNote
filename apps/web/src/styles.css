@@ -1003,6 +1003,10 @@ dialog {
   background: var(--success-surface);
   color: var(--success);
 }
+.change-kind.deleted {
+  background: var(--error-surface);
+  color: var(--error);
+}
 .diff {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1025,6 +1029,12 @@ dialog {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 11px;
+}
+.change-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 15px;
+  border-top: 1px solid var(--line);
 }
 .image-change {
   margin: 0;

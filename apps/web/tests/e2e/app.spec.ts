@@ -405,6 +405,196 @@ test("creates nested notes and folders, searches, and preserves advanced Markdow
   ).toBeDisabled();
 });
 
+test("deletes, restores and syncs note deletions", async ({ page }) => {
+  const writes = await mockGitHub(page);
+  await addRepository(page);
+  const readme = page.getByRole("button", { name: /README.md/ });
+  const deleteButton = page.getByRole("button", {
+    name: "Delete note",
+    exact: true,
+  });
+  const dialog = page.getByRole("dialog", { name: "Delete note?" });
+  const changesTab = page.getByRole("button", { name: /^Changes/ });
+  const notesTab = page.getByRole("button", { name: /^Notes \d/ });
+  const syncCount = page.locator(".sync-button .button-count");
+  const badge = page.locator(".workspace .badge");
+  await expect(notesTab).toHaveText("Notes 2");
+  await expect(page.getByText("1 notes in this folder")).toBeVisible();
+
+  await readme.click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await page.getByLabel("Markdown source").fill("# Edited\n");
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+  await expect(changesTab).toHaveText("Changes 1");
+  await deleteButton.click();
+  await expect(dialog).toContainText("README.md");
+  await expect(dialog.locator("strong")).toHaveText("README.md");
+  await expect(dialog).toContainText(
+    "removes it from the repository on GitHub on the next sync",
+  );
+  await expect(dialog).toContainText("restore it from Changes");
+  await expect(dialog).toContainText("uncommitted edits will be discarded");
+  await dialog.getByRole("button", { name: "Keep note" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".editor-heading")).toContainText("README.md");
+  await expect(page.getByLabel("Markdown source")).toHaveValue("# Edited\n");
+
+  await deleteButton.click();
+  await dialog.getByRole("button", { name: "Delete note" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".editor-heading")).toHaveCount(0);
+  await expect(readme).toHaveCount(0);
+  await expect(page.getByText("0 notes in this folder")).toBeVisible();
+  await expect(notesTab).toHaveText("Notes 1");
+  await expect(changesTab).toHaveText("Changes 1");
+  await expect(syncCount).toHaveText("1");
+  await expect(badge).toHaveText("1");
+  await page.getByLabel("Search this folder").fill("READ");
+  await expect(page.getByText("No matching notes")).toBeVisible();
+  await page.getByLabel("Search this folder").fill("");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export local notes" }).click();
+  const exported = JSON.parse(
+    await readFile(await (await download).path(), "utf8"),
+  );
+  expect(exported.notes.map((n: { path: string }) => n.path)).toEqual([
+    "ideas/advanced.md",
+  ]);
+
+  await page.reload();
+  await expect(changesTab).toHaveText("Changes 1");
+  await expect(readme).toHaveCount(0);
+  await changesTab.click();
+  await expect(page.getByText("1 changed file waiting")).toBeVisible();
+  const change = page.locator("details", { hasText: "README.md" });
+  await expect(change.locator(".change-kind.deleted")).toHaveText("D");
+  await expect(change.locator("summary")).toContainText("Deleted");
+  await change.locator("summary").click();
+  await expect(change.locator(".diff > div").first()).toContainText(
+    "A place for ideas",
+  );
+  await expect(change.locator(".diff > div").last()).toContainText("(Deleted)");
+  await change.getByRole("button", { name: "Restore README.md" }).click();
+  await expect(page.getByText("Everything is up to date.")).toBeVisible();
+  await expect(badge).toHaveCount(0);
+  await page.getByRole("button", { name: /^Notes \d/ }).click();
+  await readme.click();
+  await expect(
+    page.getByRole("textbox", { name: "Note content" }),
+  ).toContainText("A place for ideas");
+
+  await deleteButton.click();
+  await expect(dialog).not.toContainText("discarded");
+  await dialog.getByRole("button", { name: "Delete note" }).click();
+  await page
+    .getByRole("button", { name: "New note", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Note path").fill("README");
+  await page.getByRole("button", { name: "Create note", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator(".editor-heading")).toContainText("README.md");
+  await changesTab.click();
+  await expect(page.locator("details")).toHaveCount(1);
+  await expect(page.locator(".change-kind")).toHaveText("M");
+  await page.getByRole("button", { name: /^Notes \d/ }).click();
+  await deleteButton.click();
+  await dialog.getByRole("button", { name: "Delete note" }).click();
+
+  await page.getByRole("button", { name: /GitHub account/ }).click();
+  await page.getByLabel("Personal access token").fill("test-token-not-real");
+  await page
+    .getByRole("button", { name: "Connect account", exact: true })
+    .click();
+  await expect(page.getByText("Connected as writer.")).toBeVisible();
+  await page.getByRole("button", { name: /^Sync changes/ }).click();
+  await page.getByRole("button", { name: "Commit and sync" }).click();
+  await expect(
+    page.getByText("Synced 1 note to GitHub. Commit newcommi"),
+  ).toBeVisible();
+  expect(writes).toHaveLength(3);
+  expect(writes[0].body).toEqual({
+    base_tree: "tree1",
+    tree: [{ path: "README.md", mode: "100644", type: "blob", sha: null }],
+  });
+  expect(writes[2].body).toEqual({ sha: "newcommit123", force: false });
+  await changesTab.click();
+  await expect(page.getByText("Everything is up to date.")).toBeVisible();
+
+  await page.getByRole("button", { name: /^Notes \d/ }).click();
+  await page
+    .getByRole("button", { name: "New note", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Note path").fill("README");
+  await page.getByRole("button", { name: "Create note", exact: true }).click();
+  await deleteButton.click();
+  await expect(dialog).toContainText("never synced");
+  await expect(dialog).toContainText("cannot be restored");
+  await dialog.getByRole("button", { name: "Delete note" }).click();
+  await expect(readme).toHaveCount(0);
+  await expect(changesTab).toHaveText("Changes 0");
+
+  await page
+    .getByRole("button", { name: /ideas/ })
+    .filter({ has: page.locator("svg") })
+    .first()
+    .click();
+  await page.getByRole("button", { name: /advanced.md/ }).click();
+  await deleteButton.click();
+  await dialog.getByRole("button", { name: "Delete note" }).click();
+  await expect(page.getByText("0 notes in this folder")).toBeVisible();
+  await page.getByRole("button", { name: "Parent folder" }).click();
+  await expect(
+    page.getByRole("button", { name: /ideas/ }).filter({
+      has: page.locator("svg"),
+    }),
+  ).toHaveCount(1);
+  await expect(changesTab).toHaveText("Changes 1");
+});
+
+test("keeps a pending deletion when sync is refused", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockGitHub(page);
+  await addRepository(page);
+  await page.getByRole("button", { name: /GitHub account/ }).click();
+  await page.getByLabel("Personal access token").fill("test-token-not-real");
+  await page
+    .getByRole("button", { name: "Connect account", exact: true })
+    .click();
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Delete note", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Delete note?" })
+    .getByRole("button", { name: "Delete note" })
+    .click();
+  await expect(page.getByLabel("Search this folder")).toBeVisible();
+  await page
+    .getByRole("button", { name: /ideas/ })
+    .filter({ has: page.locator("svg") })
+    .first()
+    .click();
+  await page.getByRole("button", { name: /advanced.md/ }).click();
+  await page.getByLabel("Markdown source").fill("# Keep my edits");
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+  await page.route("**/git/ref/heads/main", (route) =>
+    route.fulfill({ json: { object: { sha: "someone-elses-commit" } } }),
+  );
+  await page.getByRole("button", { name: /^Sync changes/ }).click();
+  await page.getByRole("button", { name: "Commit and sync" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "remote branch has changed",
+  );
+  await page.getByRole("button", { name: "Close dialog" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: /^Changes/ }).click();
+  await expect(page.getByText("2 changed files waiting")).toBeVisible();
+  await expect(page.locator(".change-kind.deleted")).toHaveText("D");
+  await expect(
+    page.locator("details", { hasText: "ideas/advanced.md" }),
+  ).toContainText("Modified");
+});
+
 const png = [
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49,
   0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06,
