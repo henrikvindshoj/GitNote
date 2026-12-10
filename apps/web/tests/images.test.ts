@@ -6,7 +6,9 @@ import {
   imageWidth,
   pastedImageName,
   pendingImages,
+  repositoryImageEntry,
   resolveImagePath,
+  storeRepositoryImage,
 } from "../src/images";
 import { safePath, type Workspace } from "../src/model";
 
@@ -159,6 +161,107 @@ describe("pasted images", () => {
         synced: false,
       }),
     ).toBe("JPEG image · 3.0 MB");
+  });
+});
+
+describe("repository images", () => {
+  const photo = {
+    path: "photos/a.png",
+    mode: "100644",
+    type: "blob",
+    sha: "photo1",
+    size: 12,
+  };
+  const repository = (...entries: Workspace["entries"]) => ({
+    ...workspace,
+    entries: [...workspace.entries, ...entries],
+  });
+  it("accepts a regular or executable blob in the stored tree", () => {
+    expect(repositoryImageEntry(repository(photo), "photos/a.png")).toBe(photo);
+    const executable = { ...photo, mode: "100755" };
+    expect(repositoryImageEntry(repository(executable), "photos/a.png")).toBe(
+      executable,
+    );
+    const unsized = { ...photo, size: undefined };
+    expect(repositoryImageEntry(repository(unsized), "photos/a.png")).toBe(
+      unsized,
+    );
+    const limit = { ...photo, size: 5 * 1024 * 1024 };
+    expect(repositoryImageEntry(repository(limit), "photos/a.png")).toBe(limit);
+  });
+  it.each([
+    ["a symlink", { ...photo, mode: "120000" }, "photos/a.png"],
+    [
+      "a submodule",
+      { ...photo, mode: "160000", type: "commit" },
+      "photos/a.png",
+    ],
+    ["a folder", { ...photo, mode: "040000", type: "tree" }, "photos/a.png"],
+    ["a hidden path", { ...photo, path: ".assets/a.png" }, ".assets/a.png"],
+    ["a hidden file", { ...photo, path: "photos/.a.png" }, "photos/.a.png"],
+    [
+      "an oversized file",
+      { ...photo, size: 5 * 1024 * 1024 + 1 },
+      "photos/a.png",
+    ],
+    ["a path missing from the tree", photo, "photos/b.png"],
+  ])("rejects %s", (_, entry, path) =>
+    expect(repositoryImageEntry(repository(entry), path)).toBeNull(),
+  );
+  it("rejects a path that is already stored on this device", () => {
+    const stored = storeRepositoryImage(repository(photo), "photos/a.png", png);
+    expect(repositoryImageEntry(stored, "photos/a.png")).toBeNull();
+    const pasted = {
+      ...repository(photo),
+      images: [
+        {
+          path: "photos/a.png",
+          type: "image/png" as const,
+          bytes: png,
+          synced: false,
+        },
+      ],
+    };
+    expect(repositoryImageEntry(pasted, "photos/a.png")).toBeNull();
+  });
+  it("stores a repository image as synced, creating the image list for older copies", () => {
+    const next = storeRepositoryImage(workspace, "photos/a.png", png);
+    expect(workspace.images).toBeUndefined();
+    expect(next.images).toEqual([
+      { path: "photos/a.png", type: "image/png", bytes: png, synced: true },
+    ]);
+    expect(pendingImages(next)).toEqual([]);
+    expect(next.entries).toBe(workspace.entries);
+    expect(next.directories).toBe(workspace.directories);
+    expect(next.notes).toBe(workspace.notes);
+    const pasted = addImage(workspace, "README.md", png, date).workspace;
+    expect(
+      storeRepositoryImage(pasted, "photos/a.png", png).images?.map(
+        (i) => i.synced,
+      ),
+    ).toEqual([false, true]);
+  });
+  it("takes the type from the signature, not the file name", () =>
+    expect(
+      storeRepositoryImage(workspace, "photos/a.jpg", png).images?.[0].type,
+    ).toBe("image/png"));
+  it("keeps the stored image when the path is stored again", () => {
+    const next = storeRepositoryImage(workspace, "photos/a.png", png);
+    const gif = ascii("GIF89a...");
+    expect(storeRepositoryImage(next, "photos/a.png", gif)).toBe(next);
+  });
+  it("rejects bytes that are not a supported image or are too large", () => {
+    expect(() =>
+      storeRepositoryImage(workspace, "a.png", ascii("<svg></svg>")),
+    ).toThrow("Only PNG, JPEG, GIF and WebP images load.");
+    const large = new Uint8Array(5 * 1024 * 1024 + 1);
+    large.set(png);
+    expect(() => storeRepositoryImage(workspace, "a.png", large)).toThrow(
+      "Images must be 5 MB or smaller.",
+    );
+    expect(
+      storeRepositoryImage(workspace, "a.png", large.subarray(0, -1)).images,
+    ).toHaveLength(1);
   });
 });
 

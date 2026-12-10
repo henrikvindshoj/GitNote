@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { GitHubClient } from "../src/github";
+import { storeRepositoryImage } from "../src/images";
 import { repositoryAddress, type Workspace } from "../src/model";
 const workspace: Workspace = {
   id: "1",
@@ -623,6 +624,65 @@ describe("GitHub integration", () => {
     expect(result.entries).toHaveLength(4);
     expect(fetch).toHaveBeenCalledTimes(5);
     expect(fetch.mock.calls[0][1]!.headers).not.toHaveProperty("Authorization");
+  });
+  it("downloads a blob by SHA from the repository ID, with the token only when one is saved", async () => {
+    const bytes = Uint8Array.from({ length: 200 }, (_, i) => (i * 7) % 256);
+    const content = Buffer.from(bytes)
+      .toString("base64")
+      .replace(/.{60}/g, "$&\n");
+    expect(content).toContain("\n");
+    const fetch = transport([
+      { encoding: "base64", content },
+      { encoding: "base64", content },
+    ]);
+    expect(
+      await new GitHubClient("token", fetch).downloadBlob("1", "photo1"),
+    ).toEqual(bytes);
+    expect(
+      await new GitHubClient("", fetch).downloadBlob("1", "photo1"),
+    ).toEqual(bytes);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "https://api.github.com/repositories/1/git/blobs/photo1",
+      "https://api.github.com/repositories/1/git/blobs/photo1",
+    ]);
+    expect(fetch.mock.calls[0][1]!.method).toBe("GET");
+    expect(fetch.mock.calls[0][1]!.headers).toHaveProperty(
+      "Authorization",
+      "Bearer token",
+    );
+    expect(fetch.mock.calls[1][1]!.headers).not.toHaveProperty("Authorization");
+  });
+  it("rejects a blob that GitHub refuses or does not send as base64", async () => {
+    const missing = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({ message: "Not Found" }, { status: 404 }),
+    );
+    await expect(
+      new GitHubClient("", missing).downloadBlob("1", "photo1"),
+    ).rejects.toThrow("GitHub 404.");
+    const utf8 = transport([{ encoding: "utf-8", content: "PNG" }]);
+    await expect(
+      new GitHubClient("", utf8).downloadBlob("1", "photo1"),
+    ).rejects.toThrow("Unsupported encoding");
+  });
+  it("never uploads a stored repository image", async () => {
+    const idle = transport([]);
+    const clean = storeRepositoryImage(
+      {
+        ...workspace,
+        notes: [{ path: "hello.md", content: "# Hello", base: "# Hello" }],
+      },
+      "photo.png",
+      png,
+    );
+    expect(
+      await new GitHubClient("token", idle).sync(
+        clean,
+        "Update",
+        "Writer",
+        "writer@example.com",
+      ),
+    ).toBe(clean);
+    expect(idle).not.toHaveBeenCalled();
   });
   it("rejects incomplete Git trees before storing any notes", async () => {
     const fetch = transport([

@@ -1,4 +1,11 @@
-import { parentPath, safePath, type LocalImage, type Workspace } from "./model";
+import {
+  parentPath,
+  safePath,
+  visiblePath,
+  type LocalImage,
+  type TreeEntry,
+  type Workspace,
+} from "./model";
 
 export const maxImageBytes = 5 * 1024 * 1024;
 const signatures: {
@@ -139,6 +146,40 @@ export function imageWidth(alt: string): { alt: string; width: number | null } {
   return match && width > 0 && Number.isSafeInteger(width)
     ? { alt: match[1], width }
     : { alt, width: null };
+}
+
+// Only a regular file in the stored tree that is not stored here yet and not over the size limit is ever fetched.
+export function repositoryImageEntry(
+  workspace: Workspace,
+  path: string,
+): TreeEntry | null {
+  if (workspace.images?.some((image) => image.path === path)) return null;
+  const entry = workspace.entries.find((e) => e.path === path);
+  return entry &&
+    entry.type === "blob" &&
+    (entry.mode === "100644" || entry.mode === "100755") &&
+    visiblePath(entry.path) &&
+    (entry.size ?? 0) <= maxImageBytes
+    ? entry
+    : null;
+}
+
+// A repository image is already on GitHub, so it is stored as synced and never counts as a change.
+export function storeRepositoryImage(
+  workspace: Workspace,
+  path: string,
+  bytes: Uint8Array,
+): Workspace {
+  const images = workspace.images ?? [];
+  if (images.some((image) => image.path === path)) return workspace;
+  const detected = imageType(bytes);
+  if (!detected) throw new Error("Only PNG, JPEG, GIF and WebP images load.");
+  if (bytes.length > maxImageBytes)
+    throw new Error("Images must be 5 MB or smaller.");
+  return {
+    ...workspace,
+    images: [...images, { path, type: detected.type, bytes, synced: true }],
+  };
 }
 
 export const pendingImages = (workspace: Workspace) =>
