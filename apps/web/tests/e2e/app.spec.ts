@@ -8,6 +8,7 @@ async function mockGitHub(
   branch = "main",
 ) {
   const writes: { method: string; path: string; body: unknown }[] = [];
+  let blobs = 0;
   await page.route("https://api.github.com/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -85,6 +86,8 @@ async function mockGitHub(
           "---\ntitle: Metadata\n---\n\n# Advanced note\n",
         ).toString("base64"),
       };
+    else if (path.endsWith("/git/blobs") && method === "POST")
+      body = { sha: `imageblob${++blobs}` };
     else if (path.endsWith("/git/trees") && method === "POST")
       body = { sha: "newtree" };
     else if (path.endsWith("/git/commits") && method === "POST")
@@ -400,6 +403,269 @@ test("creates nested notes and folders, searches, and preserves advanced Markdow
   await expect(
     page.getByRole("button", { name: "Write", exact: true }),
   ).toBeDisabled();
+});
+
+const png = [
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49,
+  0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06,
+  0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44,
+  0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0x00, 0x05, 0x00,
+  0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+  0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+async function pasteFile(
+  target: Locator,
+  bytes: number[],
+  name = "image.png",
+  type = "image/png",
+) {
+  await target.evaluate(
+    (element, { bytes, name, type }) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(
+        new File([new Uint8Array(bytes)], name, { type }),
+      );
+      element.dispatchEvent(
+        new ClipboardEvent("paste", {
+          clipboardData,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    },
+    { bytes, name, type },
+  );
+}
+
+test("pastes images in Source and Write, keeps them offline, and syncs them as blobs", async ({
+  page,
+}) => {
+  const writes = await mockGitHub(page);
+  await page.clock.setFixedTime(new Date(2023, 10, 19, 17, 48, 24));
+  const reference = "![](images/Pasted%20image%2020231119174824.png)";
+  await addRepository(page);
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  const source = page.getByLabel("Markdown source");
+  const original = "# A place for ideas\n\nStart writing here.\n";
+  const caret = original.indexOf("Start");
+  await source.evaluate((element: HTMLTextAreaElement, caret) => {
+    element.focus();
+    element.setSelectionRange(caret, caret);
+  }, caret);
+  await pasteFile(source, png);
+  const withImage =
+    original.slice(0, caret) + reference + original.slice(caret);
+  await expect(source).toHaveValue(withImage);
+  await expect(source).toHaveJSProperty(
+    "selectionStart",
+    caret + reference.length,
+  );
+  await expect(
+    page.locator(".folder-row").filter({ hasText: /^images/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Write", exact: true }).click();
+  // ProseMirror adds a src-less separator img next to inline images.
+  const image = page.locator(".tiptap img:not(.ProseMirror-separator)");
+  await expect(image).toHaveCount(1);
+  await expect(image).toHaveAttribute("src", /^blob:/);
+  await expect(image).toHaveJSProperty("naturalWidth", 1);
+
+  await page
+    .getByRole("button", { name: /ideas/ })
+    .filter({ has: page.locator("svg") })
+    .first()
+    .click();
+  await page
+    .getByRole("button", { name: "New note", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Note path").fill("today");
+  await page.getByRole("button", { name: "Create note", exact: true }).click();
+  const editor = page.getByRole("textbox", { name: "Note content" });
+  await editor.click();
+  await pasteFile(editor, png);
+  await expect(image).toHaveCount(1);
+  await expect(image).toHaveAttribute("src", /^blob:/);
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(source).toHaveValue(reference);
+  await page.getByRole("button", { name: "Write", exact: true }).click();
+  await expect(image).toHaveAttribute("src", /^blob:/);
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+
+  await page.reload();
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await expect(image).toHaveAttribute("src", /^blob:/);
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(source).toHaveValue(withImage);
+  await page
+    .getByRole("button", { name: /ideas/ })
+    .filter({ has: page.locator("svg") })
+    .first()
+    .click();
+  await page.getByRole("button", { name: /today.md/ }).click();
+  await expect(image).toHaveAttribute("src", /^blob:/);
+  await expect(image).toHaveJSProperty("naturalWidth", 1);
+
+  await page.getByRole("button", { name: /^Changes/ }).click();
+  await expect(page.getByRole("button", { name: /^Changes/ })).toContainText(
+    "4",
+  );
+  await expect(page.getByText("4 changed files waiting")).toBeVisible();
+  for (const [path, kind] of [
+    ["README.md", "Modified"],
+    ["ideas/today.md", "Added"],
+    ["images/Pasted image 20231119174824.png", "Added"],
+    ["ideas/images/Pasted image 20231119174824.png", "Added"],
+  ])
+    await expect(
+      page
+        .locator("summary")
+        .filter({ has: page.getByText(path, { exact: true }) }),
+    ).toContainText(kind);
+  const imageChange = page.locator("details").filter({
+    has: page.getByText("ideas/images/Pasted image 20231119174824.png", {
+      exact: true,
+    }),
+  });
+  await imageChange.locator("summary").click();
+  await expect(imageChange).toContainText("PNG image · 1 KB");
+
+  await page.getByRole("button", { name: /GitHub account/ }).click();
+  await page.getByLabel("Personal access token").fill("test-token-not-real");
+  await page
+    .getByRole("button", { name: "Connect account", exact: true })
+    .click();
+  await expect(page.getByText("Connected as writer.")).toBeVisible();
+  await page.getByRole("button", { name: /^Sync changes/ }).click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "Create one commit with all 4 changed files",
+  );
+  await page.getByRole("button", { name: "Commit and sync" }).click();
+  await expect(
+    page.getByText("Synced 2 notes and 2 images to GitHub."),
+  ).toBeVisible();
+  expect(writes.map(({ method, path }) => [method, path])).toEqual([
+    ["POST", "/repositories/1/git/blobs"],
+    ["POST", "/repositories/1/git/blobs"],
+    ["POST", "/repositories/1/git/trees"],
+    ["POST", "/repositories/1/git/commits"],
+    ["PATCH", "/repositories/1/git/refs/heads/main"],
+  ]);
+  for (const blob of writes.slice(0, 2))
+    expect(blob.body).toEqual({
+      content: Buffer.from(png).toString("base64"),
+      encoding: "base64",
+    });
+  const tree = (writes[2].body as { tree: Record<string, string>[] }).tree;
+  expect(tree.filter((entry) => "sha" in entry)).toEqual([
+    {
+      path: "images/Pasted image 20231119174824.png",
+      mode: "100644",
+      type: "blob",
+      sha: "imageblob1",
+    },
+    {
+      path: "ideas/images/Pasted image 20231119174824.png",
+      mode: "100644",
+      type: "blob",
+      sha: "imageblob2",
+    },
+  ]);
+  expect(tree.map((entry) => entry.path)).toContain("README.md");
+  expect(tree.map((entry) => entry.path)).toContain("ideas/today.md");
+  await expect(page.getByRole("button", { name: /^Changes/ })).toContainText(
+    "0",
+  );
+  await expect(page.getByText("Everything is up to date.")).toBeVisible();
+  await page.getByRole("button", { name: /^Notes/ }).click();
+  await page.getByRole("button", { name: /today.md/ }).click();
+  await expect(image).toHaveAttribute("src", /^blob:/);
+});
+
+test("refuses to paste files that are not supported images", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  const source = page.getByLabel("Markdown source");
+  const original = await source.inputValue();
+  await source.focus();
+  await pasteFile(
+    source,
+    Array.from('<svg xmlns="http://www.w3.org/2000/svg"/>', (c) =>
+      c.charCodeAt(0),
+    ),
+    "image.png",
+    "image/png",
+  );
+  await expect(page.getByRole("alert")).toContainText(
+    "Only PNG, JPEG, GIF and WebP images can be pasted.",
+  );
+  await expect(source).toHaveValue(original);
+  await expect(
+    page.locator(".folder-row").filter({ hasText: /^images/ }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: /^Changes/ }).click();
+  await expect(page.getByText("Everything is up to date.")).toBeVisible();
+});
+
+test("shows a placeholder for an image that is not stored and keeps its reference", async ({
+  page,
+}) => {
+  const content = "Intro\n\n![Diagram](images/missing.png)\n";
+  await page.goto("/");
+  await page.evaluate(async (content) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("gitnote-web", 1);
+      request.onupgradeneeded = () =>
+        request.result.createObjectStore("workspaces", { keyPath: "id" });
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("workspaces", "readwrite");
+      tx.objectStore("workspaces").put({
+        id: "image-fixture",
+        fullName: "writer/images",
+        branch: "main",
+        head: "fixture",
+        tree: "fixture",
+        entries: [],
+        notes: [{ path: "diagram.md", content, base: content }],
+        directories: [],
+        updatedAt: new Date().toISOString(),
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  }, content);
+  await page.reload();
+  await page.getByRole("button", { name: /diagram.md/ }).click();
+  await expect(
+    page.getByRole("button", { name: "Write", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Write", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".source-notice")).toHaveCount(0);
+  const placeholder = page.locator(".tiptap .image-placeholder");
+  await expect(placeholder).toHaveText("Diagram");
+  await expect(page.getByRole("img", { name: "Diagram" })).toBeVisible();
+  await expect(page.locator(".editor-pane img")).toHaveCount(0);
+  await page.getByRole("textbox", { name: "Note content" }).click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Done");
+  await expect(page.getByText("Uncommitted changes")).toBeVisible();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  const source = await page.getByLabel("Markdown source").inputValue();
+  expect(source.split("\n")).toContain("![Diagram](images/missing.png)");
+  expect(source).toContain("Done");
 });
 
 test("connects, discovers repositories, syncs one commit, and never persists the token", async ({

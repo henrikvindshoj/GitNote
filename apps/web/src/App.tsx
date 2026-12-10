@@ -42,6 +42,7 @@ import {
   type Workspace,
 } from "./model";
 import { GitHubClient, GitHubRequestError } from "./github";
+import { addImage, describeImage, pendingImages } from "./images";
 import { loadWorkspaces, removeWorkspace, saveWorkspace } from "./storage";
 import AppearanceSelect from "./AppearanceSelect";
 import NoteEditor, { downloadText } from "./NoteEditor";
@@ -58,6 +59,8 @@ type Modal =
 const sidebarVisibilityKey = "gitnote-sidebar-visibility";
 const exportUnsavedEdits =
   "Download or export any unsaved edits before closing or reloading this tab.";
+const pendingCount = (workspace: Workspace) =>
+  changes(workspace).length + pendingImages(workspace).length;
 
 function BranchName({ name }: { name: string }) {
   const [open, setOpen] = useState(false);
@@ -148,6 +151,9 @@ function Dialog({
 
 export default function App() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  // Editor callbacks read this so back-to-back updates (an image, then its reference) build on each other.
+  const latestWorkspaces = useRef(workspaces);
+  latestWorkspaces.current = workspaces;
   const [selected, setSelected] = useState("");
   const [notePath, setNotePath] = useState("");
   const [directory, setDirectory] = useState("");
@@ -280,6 +286,8 @@ export default function App() {
       : workspace?.fullName;
   const note = workspace?.notes.find((n) => n.path === notePath);
   const dirty = workspace ? changes(workspace) : [];
+  const pending = workspace ? pendingImages(workspace) : [];
+  const pendingTotal = dirty.length + pending.length;
   const repositoryToken = workspace && repositoryTokens.get(workspace.id);
   const syncToken = repositoryToken || token;
   const errorMessage = error instanceof Error ? error.message : error;
@@ -413,14 +421,15 @@ export default function App() {
     return githubAddressReused;
   }
   function updateWorkspace(next: Workspace, markedCopies: Workspace[] = []) {
-    setWorkspaces((current) =>
+    const replace = (current: Workspace[]) =>
       [
         ...current
           .filter((w) => w.id !== next.id)
           .map((w) => markedCopies.find((copy) => copy.id === w.id) ?? w),
         next,
-      ].sort((a, b) => a.fullName.localeCompare(b.fullName)),
-    );
+      ].sort((a, b) => a.fullName.localeCompare(b.fullName));
+    latestWorkspaces.current = replace(latestWorkspaces.current);
+    setWorkspaces(replace);
     const version = ++revision.current;
     unsaved.current = true;
     setSaveStatus("Saving…");
@@ -624,8 +633,8 @@ export default function App() {
                   <small className="workspace-id">ID {w.id}</small>
                 )}
               </span>
-              {changes(w).length > 0 && (
-                <span className="badge">{changes(w).length}</span>
+              {pendingCount(w) > 0 && (
+                <span className="badge">{pendingCount(w)}</span>
               )}
             </button>
           ))}
@@ -708,7 +717,7 @@ export default function App() {
                 onClick={() => setPane("changes")}
               >
                 <GitBranch size={16} />
-                Changes <span>{dirty.length}</span>
+                Changes <span>{pendingTotal}</span>
               </button>
             </div>
             <div className="branch">
@@ -718,13 +727,13 @@ export default function App() {
               className="primary sync-button"
               aria-label="Sync changes"
               title="Sync changes"
-              disabled={disabled || !online || !dirty.length}
+              disabled={disabled || !online || !pendingTotal}
               onClick={() => openModal("sync")}
             >
               <RefreshCw size={16} />
               <span className="sync-label">Sync changes</span>
-              {dirty.length > 0 && (
-                <span className="button-count">{dirty.length}</span>
+              {pendingTotal > 0 && (
+                <span className="button-count">{pendingTotal}</span>
               )}
             </button>
             <button
@@ -952,14 +961,39 @@ export default function App() {
                         key={`${workspace.id}:${note.path}`}
                         note={note}
                         disabled={disabled}
-                        onChange={(content) =>
+                        onChange={(content) => {
+                          const current = latestWorkspaces.current.find(
+                            (w) => w.id === workspace.id,
+                          )!;
                           updateWorkspace({
-                            ...workspace,
-                            notes: workspace.notes.map((n) =>
+                            ...current,
+                            notes: current.notes.map((n) =>
                               n.path === note.path ? { ...n, content } : n,
                             ),
-                          })
+                          });
+                        }}
+                        findImage={(path) =>
+                          latestWorkspaces.current
+                            .find((w) => w.id === workspace.id)
+                            ?.images?.find((image) => image.path === path)
                         }
+                        onPasteImage={(bytes) => {
+                          try {
+                            const added = addImage(
+                              latestWorkspaces.current.find(
+                                (w) => w.id === workspace.id,
+                              )!,
+                              note.path,
+                              bytes,
+                              new Date(),
+                            );
+                            updateWorkspace(added.workspace);
+                            return added.reference;
+                          } catch (cause) {
+                            setError((cause as Error).message);
+                            return null;
+                          }
+                        }}
                       />
                     </>
                   ) : (
@@ -982,13 +1016,13 @@ export default function App() {
               <section className="changes-pane">
                 <div className="changes-heading">
                   <h2>
-                    {dirty.length
+                    {pendingTotal
                       ? "Ready when you are."
                       : "Everything is up to date."}
                   </h2>
                   <p>
-                    {dirty.length
-                      ? `${dirty.length} changed ${dirty.length === 1 ? "file" : "files"} waiting to be committed to ${workspace.branch}.`
+                    {pendingTotal
+                      ? `${pendingTotal} changed ${pendingTotal === 1 ? "file" : "files"} waiting to be committed to ${workspace.branch}.`
                       : "Your working copy has no uncommitted changes."}
                   </p>
                 </div>
@@ -1020,6 +1054,21 @@ export default function App() {
                         <pre>{n.content || "(Empty file)"}</pre>
                       </div>
                     </div>
+                  </details>
+                ))}
+                {pending.map((image) => (
+                  <details key={image.path}>
+                    <summary>
+                      <span className="change-kind added">A</span>
+                      <strong>{image.path}</strong>
+                      <span className="muted">Added</span>
+                      <ChevronRight
+                        className="change-chevron"
+                        size={16}
+                        aria-hidden="true"
+                      />
+                    </summary>
+                    <p className="image-change">{describeImage(image)}</p>
                   </details>
                 ))}
                 <p className="changes-note">
@@ -1426,7 +1475,7 @@ export default function App() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (disabled || !online || !syncToken || !dirty.length) return;
+                if (disabled || !online || !syncToken || !pendingTotal) return;
                 void run("Committing and syncing…", async () => {
                   await writes.current;
                   if (unsaved.current)
@@ -1450,15 +1499,17 @@ export default function App() {
                   if (unsaved.current) return;
                   setModal(null);
                   setNotice(
-                    `Synced ${dirty.length} ${dirty.length === 1 ? "note" : "notes"} to GitHub. Commit ${next.head.slice(0, 8)}.`,
+                    `Synced ${dirty.length} ${dirty.length === 1 ? "note" : "notes"}${pending.length ? ` and ${pending.length} ${pending.length === 1 ? "image" : "images"}` : ""} to GitHub. Commit ${next.head.slice(0, 8)}.`,
                   );
                 });
               }}
             >
               <p>
                 Create one commit with all{" "}
-                <strong>{dirty.length} changed notes</strong> and update{" "}
-                <strong>{workspace.branch}</strong>
+                <strong>
+                  {pendingTotal} changed {pending.length ? "files" : "notes"}
+                </strong>{" "}
+                and update <strong>{workspace.branch}</strong>
                 {reusedAddress(workspace) && (
                   <>
                     {" "}
@@ -1515,7 +1566,7 @@ export default function App() {
               <div className="dialog-actions">
                 <button
                   className="primary"
-                  disabled={disabled || !online || !syncToken || !dirty.length}
+                  disabled={disabled || !online || !syncToken || !pendingTotal}
                 >
                   <RefreshCw size={16} />
                   Commit and sync
@@ -1529,11 +1580,11 @@ export default function App() {
                 This removes <strong>{workspaceLabel}</strong> from this
                 browser. The GitHub repository stays as it is.
               </p>
-              {dirty.length > 0 && (
+              {pendingTotal > 0 && (
                 <p className="alert error">
-                  {dirty.length} uncommitted{" "}
-                  {dirty.length === 1 ? "note will" : "notes will"} be lost.
-                  Export your notes before removing this copy.
+                  {pendingTotal} uncommitted {pending.length ? "file" : "note"}
+                  {pendingTotal === 1 ? " will" : "s will"} be lost. Export your
+                  notes before removing this copy.
                 </p>
               )}
               <div className="dialog-actions">
