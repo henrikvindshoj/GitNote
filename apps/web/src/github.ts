@@ -1,6 +1,7 @@
 import {
   changes,
   isMarkdown,
+  pendingDeletions,
   visiblePath,
   type GitHubUser,
   type Repository,
@@ -198,7 +199,9 @@ export class GitHubClient {
       throw new Error("Enter a commit message, author name, and valid email.");
     const changed = changes(workspace);
     const images = pendingImages(workspace);
-    if (!changed.length && !images.length) return workspace;
+    const deletions = pendingDeletions(workspace);
+    if (!changed.length && !images.length && !deletions.length)
+      return workspace;
     const repository = await this.repositoryById(workspace.id);
     if (String(repository.id) !== workspace.id)
       throw new Error(
@@ -229,6 +232,8 @@ export class GitHubClient {
         sha: blob.sha,
       });
     }
+    const mode = (file: string) =>
+      workspace.entries.find((entry) => entry.path === file)?.mode ?? "100644";
     const tree = await this.request<{ sha: string }>(
       `${path}/git/trees`,
       "POST",
@@ -237,13 +242,18 @@ export class GitHubClient {
         tree: [
           ...changed.map((note) => ({
             path: note.path,
-            mode:
-              workspace.entries.find((entry) => entry.path === note.path)
-                ?.mode ?? "100644",
+            mode: mode(note.path),
             type: "blob",
             content: note.content,
           })),
           ...blobs,
+          // A null SHA removes the path from the base tree.
+          ...deletions.map((deletion) => ({
+            path: deletion.path,
+            mode: mode(deletion.path),
+            type: "blob",
+            sha: null,
+          })),
         ],
       },
     );
@@ -264,7 +274,11 @@ export class GitHubClient {
       fullName: repository.full_name,
       head: commit.sha,
       tree: tree.sha,
+      entries: workspace.entries.filter(
+        (entry) => !deletions.some((deletion) => deletion.path === entry.path),
+      ),
       notes: workspace.notes.map((note) => ({ ...note, base: note.content })),
+      ...(workspace.deletions && { deletions: [] }),
       ...(workspace.images && {
         images: workspace.images.map((image) => ({ ...image, synced: true })),
       }),

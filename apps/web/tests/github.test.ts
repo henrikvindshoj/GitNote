@@ -158,6 +158,7 @@ describe("GitHub integration", () => {
     );
     expect(fetch).toHaveBeenCalledTimes(5);
     expect("images" in result).toBe(false);
+    expect("deletions" in result).toBe(false);
   });
   it("commits all changes over the base tree, then updates the branch without force", async () => {
     const fetch = transport([
@@ -210,6 +211,120 @@ describe("GitHub integration", () => {
     expect(result.notes[0].base).toBe("# Changed 🌱");
     expect(result.head).toBe("newcommit");
     expect(workspace.notes[0].base).toBe("# Hello");
+  });
+  it("removes pending deletions in the same tree as edited notes", async () => {
+    const deleting: Workspace = {
+      ...workspace,
+      entries: [
+        { path: "hello.md", mode: "100644", type: "blob", sha: "blob1" },
+        { path: "old.md", mode: "100755", type: "blob", sha: "blob2" },
+        { path: "keep.md", mode: "100644", type: "blob", sha: "blob3" },
+      ],
+      deletions: [
+        { path: "old.md", base: "# Old" },
+        { path: "synced.md", base: "# Synced" },
+      ],
+    };
+    const fetch = transport([
+      repository,
+      { object: { sha: "old" } },
+      { sha: "newtree" },
+      { sha: "newcommit" },
+      {},
+    ]);
+    const result = await new GitHubClient("token", fetch).sync(
+      deleting,
+      "Update",
+      "Writer",
+      "writer@example.com",
+    );
+    expect(JSON.parse(fetch.mock.calls[2][1]!.body as string)).toEqual({
+      base_tree: "base",
+      tree: [
+        {
+          path: "hello.md",
+          mode: "100644",
+          type: "blob",
+          content: "# Changed 🌱",
+        },
+        { path: "old.md", mode: "100755", type: "blob", sha: null },
+        { path: "synced.md", mode: "100644", type: "blob", sha: null },
+      ],
+    });
+    expect(JSON.parse(fetch.mock.calls[4][1]!.body as string)).toEqual({
+      sha: "newcommit",
+      force: false,
+    });
+    expect(result.deletions).toEqual([]);
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "hello.md",
+      "keep.md",
+    ]);
+    expect(result.notes).toEqual([
+      { path: "hello.md", content: "# Changed 🌱", base: "# Changed 🌱" },
+    ]);
+    expect(deleting.deletions).toHaveLength(2);
+  });
+  it("syncs a deletion without other changes", async () => {
+    const deleting: Workspace = {
+      ...workspace,
+      entries: [
+        { path: "hello.md", mode: "100644", type: "blob", sha: "blob1" },
+      ],
+      notes: [],
+      deletions: [{ path: "hello.md", base: "# Hello" }],
+    };
+    const fetch = transport([
+      repository,
+      { object: { sha: "old" } },
+      { sha: "newtree" },
+      { sha: "newcommit" },
+      {},
+    ]);
+    const result = await new GitHubClient("token", fetch).sync(
+      deleting,
+      "Delete hello",
+      "Writer",
+      "writer@example.com",
+    );
+    expect(fetch).toHaveBeenCalledTimes(5);
+    const tree = JSON.parse(fetch.mock.calls[2][1]!.body as string);
+    expect(tree.tree).toEqual([
+      { path: "hello.md", mode: "100644", type: "blob", sha: null },
+    ]);
+    expect("content" in tree.tree[0]).toBe(false);
+    expect(result.deletions).toEqual([]);
+    expect(result.entries).toEqual([]);
+    expect(result.head).toBe("newcommit");
+  });
+  it("keeps a deletion pending when the ref update is rejected", async () => {
+    const deleting: Workspace = {
+      ...workspace,
+      deletions: [{ path: "old.md", base: "# Old" }],
+    };
+    const fetch = transport([]);
+    fetch
+      .mockResolvedValueOnce(Response.json(repository))
+      .mockResolvedValueOnce(Response.json({ object: { sha: "old" } }))
+      .mockResolvedValueOnce(Response.json({ sha: "tree" }))
+      .mockResolvedValueOnce(Response.json({ sha: "commit" }))
+      .mockResolvedValueOnce(
+        Response.json(
+          { message: "Update is not a fast forward" },
+          { status: 422 },
+        ),
+      );
+    await expect(
+      new GitHubClient("token", fetch).sync(
+        deleting,
+        "Update",
+        "Writer",
+        "writer@example.com",
+      ),
+    ).rejects.toThrow("422");
+    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(deleting.deletions).toEqual([{ path: "old.md", base: "# Old" }]);
+    expect(deleting.notes[0].base).toBe("# Hello");
   });
   it("syncs a renamed copy by ID with the selected token", async () => {
     const fullName = "writer/new-notes";

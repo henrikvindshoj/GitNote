@@ -27,7 +27,12 @@ export interface Workspace {
   notes: Note[];
   directories: string[];
   images?: LocalImage[];
+  deletions?: Deletion[];
   updatedAt: string;
+}
+export interface Deletion {
+  path: string;
+  base: string;
 }
 export interface GitHubUser {
   id: number;
@@ -42,6 +47,10 @@ export interface Repository {
 }
 export const changes = (workspace: Workspace) =>
   workspace.notes.filter((note) => note.content !== note.base);
+export const pendingDeletions = (workspace: Workspace) =>
+  workspace.deletions ?? [];
+const byPath = (a: { path: string }, b: { path: string }) =>
+  a.path.localeCompare(b.path);
 export const parentPath = (path: string) =>
   path.split("/").slice(0, -1).join("/");
 export const fileName = (path: string) => path.split("/").at(-1)!;
@@ -121,6 +130,19 @@ export function addPath(
   directory: boolean,
 ): Workspace {
   const path = safePath(input, !directory);
+  const deleted = directory
+    ? undefined
+    : pendingDeletions(workspace).find((d) => d.path === path);
+  // Recreating a note that waits to be deleted turns into an edit of that file.
+  if (deleted)
+    return {
+      ...workspace,
+      deletions: pendingDeletions(workspace).filter((d) => d !== deleted),
+      notes: [
+        ...workspace.notes,
+        { path, content: "", base: deleted.base },
+      ].sort(byPath),
+    };
   const files = new Set([
     ...workspace.entries.filter((e) => e.type !== "tree").map((e) => e.path),
     ...workspace.notes.map((n) => n.path),
@@ -144,9 +166,32 @@ export function addPath(
     ].sort(),
     notes: directory
       ? workspace.notes
-      : [...workspace.notes, { path, content: "", base: null }].sort((a, b) =>
-          a.path.localeCompare(b.path),
-        ),
+      : [...workspace.notes, { path, content: "", base: null }].sort(byPath),
+  };
+}
+
+export function deleteNote(workspace: Workspace, path: string): Workspace {
+  const note = workspace.notes.find((n) => n.path === path);
+  if (!note) throw new Error("That note does not exist.");
+  return {
+    ...workspace,
+    notes: workspace.notes.filter((n) => n !== note),
+    ...(note.base !== null && {
+      deletions: [...pendingDeletions(workspace), { path, base: note.base }],
+    }),
+  };
+}
+
+export function restoreNote(workspace: Workspace, path: string): Workspace {
+  const deleted = pendingDeletions(workspace).find((d) => d.path === path);
+  if (!deleted) throw new Error("That deletion is not pending.");
+  return {
+    ...workspace,
+    deletions: pendingDeletions(workspace).filter((d) => d !== deleted),
+    notes: [
+      ...workspace.notes,
+      { path, content: deleted.base, base: deleted.base },
+    ].sort(byPath),
   };
 }
 
