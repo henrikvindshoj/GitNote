@@ -92,4 +92,4 @@ Android applies the same exact-remote and safe-path boundaries. OAuth and person
 
 CI runs signed iOS simulator XCTest, Android unit/build checks, browser tests, and npm advisory checks. The security assessment and remediation status are in [the security report](security/ASSESSMENT-2026-09-06.md).
 
-The web app uses a fine-grained token with repository Contents access, stored only in memory. Downloaded notes, including private notes, stay in IndexedDB after disconnecting. See [web authentication](GITHUB_OAUTH.md#web-authentication).
+The web app uses a fine-grained token with repository Contents access, stored only in memory. Downloaded notes, including private notes, stay in IndexedDB after disconnecting. Pasted images are accepted only as PNG, JPEG, GIF, or WebP, identified by their file signature rather than the clipboard type or name, and are limited to 5 MB. Only relative paths inside the repository resolve to stored images, which render through `blob:` URLs; other image references are never fetched, and the content security policy is unchanged. See [web authentication](GITHUB_OAUTH.md#web-authentication).
