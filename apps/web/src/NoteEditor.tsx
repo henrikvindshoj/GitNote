@@ -19,6 +19,11 @@ import {
 import { fileName, requiresSource, type LocalImage, type Note } from "./model";
 import { resolveImagePath } from "./images";
 
+// Office apps put a rendered image beside the copied text; only take over pastes that carry no plain text.
+function pastedFile(data: DataTransfer | null) {
+  return data?.types.includes("text/plain") ? undefined : data?.files[0];
+}
+
 export function downloadText(
   name: string,
   content: string,
@@ -115,7 +120,7 @@ export default function NoteEditor({
         spellcheck: "true",
       },
       handlePaste: (view, event) => {
-        const file = event.clipboardData?.files[0];
+        const file = pastedFile(event.clipboardData);
         if (!file) return false;
         void file.arrayBuffer().then((buffer) => {
           const reference = latest.current.onPasteImage(new Uint8Array(buffer));
@@ -324,7 +329,7 @@ export default function NoteEditor({
             disabled={disabled}
             onChange={(e) => onChange(e.target.value)}
             onPaste={(event) => {
-              const file = event.clipboardData.files[0];
+              const file = pastedFile(event.clipboardData);
               if (!file || disabled) return;
               event.preventDefault();
               const textarea = event.currentTarget;

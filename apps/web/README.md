@@ -32,7 +32,7 @@ Use **Appearance** in the sidebar to choose **System**, **Light**, or **Dark**. 
 3. Optionally connect in **GitHub account** to load and select repositories in **Add repository**. GitNote uses the account token for discovery and for repositories without an override.
 4. Browse folders, search the current folder, and create Markdown notes or nested folders. Existing `.md` and `.markdown` files are downloaded completely before a working copy is added.
 5. Write with the formatting toolbar or switch to **Source**. Edits save automatically in IndexedDB. **Changes** shows added/modified notes and their before/after text.
-6. Paste a PNG, JPEG, GIF, or WebP image (up to 5 MB) in **Write** or **Source**. GitNote saves it as `images/Pasted image YYYYMMDDHHmmss.png` in the note's folder and inserts a relative reference such as `![](images/Pasted%20image%2020231119174824.png)`. Pasting works offline, and **Changes** lists the image as an added file.
+6. Paste a PNG, JPEG, GIF, or WebP image (up to 5 MB) in **Write** or **Source**. GitNote saves it as `images/Pasted image YYYYMMDDHHmmss.png` in the note's folder and inserts a relative reference such as `![](images/Pasted%20image%2020231119174824.png)`. Clipboard content that also carries plain text, such as cells copied from a spreadsheet, pastes as text. Pasting works offline, and **Changes** lists the image as an added file.
 7. **Sync changes** creates one GitHub commit with all changed notes and pasted images, the commit message, and author details you supply. Sync does not pull or merge.
 8. Download an individual Markdown file or export all local note paths, bodies, and folders as JSON. Removing a local copy requires confirmation and never deletes the GitHub repository.
 

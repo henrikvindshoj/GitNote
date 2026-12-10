@@ -419,14 +419,17 @@ async function pasteFile(
   bytes: number[],
   name = "image.png",
   type = "image/png",
+  text?: string,
 ) {
-  await target.evaluate(
-    (element, { bytes, name, type }) => {
+  // Resolves to whether the app took over the paste.
+  return target.evaluate(
+    (element, { bytes, name, type, text }) => {
       const clipboardData = new DataTransfer();
+      if (text !== undefined) clipboardData.setData("text/plain", text);
       clipboardData.items.add(
         new File([new Uint8Array(bytes)], name, { type }),
       );
-      element.dispatchEvent(
+      return !element.dispatchEvent(
         new ClipboardEvent("paste", {
           clipboardData,
           bubbles: true,
@@ -434,7 +437,7 @@ async function pasteFile(
         }),
       );
     },
-    { bytes, name, type },
+    { bytes, name, type, text },
   );
 }
 
@@ -611,6 +614,39 @@ test("refuses to paste files that are not supported images", async ({
   ).toHaveCount(0);
   await page.getByRole("button", { name: /^Changes/ }).click();
   await expect(page.getByText("Everything is up to date.")).toBeVisible();
+});
+
+test("pastes copied text normally when the clipboard also carries an image", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  await page.getByRole("button", { name: /README.md/ }).click();
+  const editor = page.getByRole("textbox", { name: "Note content" });
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await pasteFile(editor, png, "image.png", "image/png", " Cells A1 B1");
+  await expect(editor).toContainText("Start writing here. Cells A1 B1");
+  await expect(
+    page.locator(".tiptap img:not(.ProseMirror-separator)"),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  const source = page.getByLabel("Markdown source");
+  const before = await source.inputValue();
+  await source.focus();
+  // A synthetic paste has no default action, so only check that Source leaves it to the browser.
+  expect(
+    await pasteFile(source, png, "image.png", "image/png", "Copied cells"),
+  ).toBe(false);
+  await page.getByRole("button", { name: "Write", exact: true }).focus();
+  await expect(source).toHaveValue(before);
+  expect(before).not.toContain("![");
+  await expect(
+    page.locator(".folder-row").filter({ hasText: /^images/ }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("button", { name: /^Changes/ }).click();
+  await expect(page.getByText("1 changed file waiting")).toBeVisible();
 });
 
 test("shows a placeholder for an image that is not stored and keeps its reference", async ({
