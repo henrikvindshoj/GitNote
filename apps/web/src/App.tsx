@@ -1072,9 +1072,10 @@ export default function App() {
                   </details>
                 ))}
                 <p className="changes-note">
-                  Sync commits all changed notes. It does not pull or merge
-                  remote changes. Empty folders stay local until they contain a
-                  committed note.
+                  Sync commits all changed{" "}
+                  {pending.length ? "notes and images" : "notes"}. It does not
+                  pull or merge remote changes. Empty folders stay local until
+                  they contain a committed note.
                 </p>
               </section>
             )}

@@ -534,6 +534,9 @@ test("pastes images in Source and Write, keeps them offline, and syncs them as b
   });
   await imageChange.locator("summary").click();
   await expect(imageChange).toContainText("PNG image · 1 KB");
+  await expect(page.locator(".changes-note")).toContainText(
+    "Sync commits all changed notes and images.",
+  );
 
   await page.getByRole("button", { name: /GitHub account/ }).click();
   await page.getByLabel("Personal access token").fill("test-token-not-real");
@@ -647,6 +650,9 @@ test("pastes copied text normally when the clipboard also carries an image", asy
   await expect(page.getByRole("alert")).toHaveCount(0);
   await page.getByRole("button", { name: /^Changes/ }).click();
   await expect(page.getByText("1 changed file waiting")).toBeVisible();
+  await expect(page.locator(".changes-note")).toContainText(
+    "Sync commits all changed notes. It does not",
+  );
 });
 
 test("shows a placeholder for an image that is not stored and keeps its reference", async ({
