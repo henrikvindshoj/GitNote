@@ -60,6 +60,22 @@ type Modal =
   | "delete"
   | null;
 const sidebarVisibilityKey = "gitnote-sidebar-visibility";
+const authorNameKey = "gitnote-author-name";
+const authorEmailKey = "gitnote-author-email";
+function readSetting(key: string) {
+  try {
+    return localStorage.getItem(key) ?? "";
+  } catch {
+    return "";
+  }
+}
+function saveSetting(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Keep the value for this page.
+  }
+}
 const exportUnsavedEdits =
   "Download or export any unsaved edits before closing or reloading this tab.";
 const pendingCount = (workspace: Workspace) =>
@@ -191,8 +207,8 @@ export default function App() {
   }>();
   const [newPath, setNewPath] = useState("");
   const [message, setMessage] = useState("Update notes");
-  const [author, setAuthor] = useState("");
-  const [email, setEmail] = useState("");
+  const [author, setAuthor] = useState(() => readSetting(authorNameKey));
+  const [email, setEmail] = useState(() => readSetting(authorEmailKey));
   const [busy, setBusy] = useState("");
   const [error, setError] = useState<string | Error>("");
   const [notice, setNotice] = useState("");
@@ -1399,7 +1415,10 @@ export default function App() {
                 <input
                   required
                   value={author}
-                  onChange={(e) => setAuthor(e.target.value)}
+                  onChange={(e) => {
+                    setAuthor(e.target.value);
+                    saveSetting(authorNameKey, e.target.value);
+                  }}
                 />
               </label>
               <label>
@@ -1408,7 +1427,10 @@ export default function App() {
                   required
                   type="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    saveSetting(authorEmailKey, e.target.value);
+                  }}
                 />
               </label>
               <div className="dialog-actions">

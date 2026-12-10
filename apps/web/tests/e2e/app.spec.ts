@@ -1178,6 +1178,39 @@ test("removing a local copy deletes only its saved token", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("remembers the commit author name and email after a reload", async ({
+  page,
+}) => {
+  const writes = await mockGitHub(page);
+  await addRepository(page);
+  await setRepositoryToken(page);
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await page.getByLabel("Markdown source").fill("# Remember the author\n");
+  const dialog = page.getByRole("dialog", { name: "Sync changes" });
+  const sync = page.getByRole("button", { name: /^Sync changes/ });
+  await sync.click();
+  await expect(dialog.getByLabel("Author name")).toHaveValue("");
+  await expect(dialog.getByLabel("Author email")).toHaveValue("");
+  await fillAuthor(page);
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Changes 1", exact: true }),
+  ).toBeVisible();
+  await sync.click();
+  await expect(dialog.getByLabel("Author name")).toHaveValue("Writer");
+  await expect(dialog.getByLabel("Author email")).toHaveValue(
+    "writer@example.com",
+  );
+  await dialog.getByRole("button", { name: "Commit and sync" }).click();
+  await expect(page.getByText("Synced 1 note to GitHub.")).toBeVisible();
+  expect(writes[1].body).toMatchObject({
+    author: { name: "Writer", email: "writer@example.com" },
+  });
+});
+
 test("offers no account connection or repository discovery", async ({
   page,
 }) => {
