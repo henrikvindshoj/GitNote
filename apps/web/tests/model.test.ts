@@ -3,11 +3,20 @@ import {
   addPath,
   AmbiguousRepositoryAddressError,
   changes,
+  deleteNote,
+  pendingDeletions,
   repositoryAddress,
   requiresSource,
+  restoreNote,
   safePath,
   type Workspace,
 } from "../src/model";
+const image = {
+  path: "images/a.png",
+  type: "image/png" as const,
+  bytes: Uint8Array.from([1]),
+  synced: false,
+};
 export const fixture: Workspace = {
   id: "1",
   fullName: "writer/notes",
@@ -103,6 +112,85 @@ describe("repository addresses and paths", () => {
     ).toHaveLength(1);
     expect(changes(fixture)).toHaveLength(0);
   });
+});
+describe("note deletion", () => {
+  const synced: Workspace = {
+    ...fixture,
+    notes: [
+      { path: "README.md", content: "# Hello\n", base: "# Hello\n" },
+      { path: "ideas/a.md", content: "Edited", base: "A" },
+      { path: "ideas/new.md", content: "Draft", base: null },
+    ],
+    directories: ["ideas"],
+    images: [image],
+  };
+  it("records a synced note as a pending deletion", () => {
+    const next = deleteNote(synced, "README.md");
+    expect(next.notes.map((n) => n.path)).toEqual([
+      "ideas/a.md",
+      "ideas/new.md",
+    ]);
+    expect(pendingDeletions(next)).toEqual([
+      { path: "README.md", base: "# Hello\n" },
+    ]);
+    expect(next.directories).toBe(synced.directories);
+    expect(next.images).toBe(synced.images);
+    expect(next.entries).toBe(synced.entries);
+    expect(synced.notes).toHaveLength(3);
+  });
+  it("records the GitHub content of an edited note and discards the edits", () => {
+    const next = deleteNote(synced, "ideas/a.md");
+    expect(pendingDeletions(next)).toEqual([{ path: "ideas/a.md", base: "A" }]);
+    expect(changes(next).map((n) => n.path)).toEqual(["ideas/new.md"]);
+  });
+  it("removes a never-synced note without a pending deletion", () => {
+    const next = deleteNote(synced, "ideas/new.md");
+    expect(next.notes.map((n) => n.path)).toEqual(["README.md", "ideas/a.md"]);
+    expect("deletions" in next).toBe(false);
+    expect(pendingDeletions(next)).toEqual([]);
+    expect(next.directories).toEqual(["ideas"]);
+  });
+  it("rejects unknown paths", () => {
+    expect(() => deleteNote(synced, "missing.md")).toThrow();
+    expect(() => restoreNote(synced, "README.md")).toThrow();
+  });
+  it("restores a pending deletion with its GitHub content in path order", () => {
+    const deleted = deleteNote(deleteNote(synced, "ideas/a.md"), "README.md");
+    const next = restoreNote(deleted, "ideas/a.md");
+    expect(pendingDeletions(next)).toEqual([
+      { path: "README.md", base: "# Hello\n" },
+    ]);
+    expect(next.notes).toEqual([
+      { path: "ideas/a.md", content: "A", base: "A" },
+      { path: "ideas/new.md", content: "Draft", base: null },
+    ]);
+    expect(changes(restoreNote(next, "README.md"))).toHaveLength(1);
+  });
+  it("turns a new note at a pending-deletion path into an edit", () => {
+    const deleted = deleteNote(synced, "README.md");
+    expect(() => addPath(deleted, "README.md", true)).toThrow("exists");
+    const next = addPath(deleted, "README", false);
+    expect(pendingDeletions(next)).toEqual([]);
+    expect(next.notes.find((n) => n.path === "README.md")).toEqual({
+      path: "README.md",
+      content: "",
+      base: "# Hello\n",
+    });
+    expect(changes(next).map((n) => n.path)).toContain("README.md");
+    expect(() => addPath(next, "README.md", false)).toThrow("exists");
+  });
+  it("counts deletions separately from changed notes", () => {
+    const next = deleteNote(fixture, "README.md");
+    expect(changes(next)).toHaveLength(0);
+    expect(pendingDeletions(next)).toHaveLength(1);
+  });
+  it("reads a legacy workspace without deletions", () => {
+    expect("deletions" in fixture).toBe(false);
+    expect(pendingDeletions(fixture)).toEqual([]);
+    expect(addPath(fixture, "new", false).deletions).toBeUndefined();
+  });
+});
+describe("source mode", () => {
   it.each([
     "---\ntitle: Hello\n---\n",
     "<script>alert(1)</script>",

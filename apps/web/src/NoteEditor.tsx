@@ -15,6 +15,7 @@ import {
   Redo2,
   Minus,
   Download,
+  Trash2,
 } from "lucide-react";
 import { fileName, requiresSource, type LocalImage, type Note } from "./model";
 import { resolveImagePath } from "./images";
@@ -43,12 +44,14 @@ export default function NoteEditor({
   disabled,
   findImage,
   onPasteImage,
+  onDelete,
 }: {
   note: Note;
   onChange: (content: string) => void;
   disabled: boolean;
   findImage: (path: string) => LocalImage | undefined;
   onPasteImage: (bytes: Uint8Array) => string | null;
+  onDelete: () => void;
 }) {
   const latest = useRef({ note, findImage, onPasteImage });
   latest.current = { note, findImage, onPasteImage };
@@ -228,6 +231,15 @@ export default function NoteEditor({
             onClick={() => downloadText(fileName(note.path), note.content)}
           >
             <Download size={17} />
+          </button>
+          <button
+            className="icon-button danger"
+            title="Delete note"
+            aria-label="Delete note"
+            disabled={disabled}
+            onClick={onDelete}
+          >
+            <Trash2 size={16} />
           </button>
         </div>
       </div>

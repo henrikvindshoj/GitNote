@@ -33,9 +33,12 @@ import {
   addPath,
   AmbiguousRepositoryAddressError,
   changes,
+  deleteNote,
   fileName,
   parentPath,
+  pendingDeletions,
   repositoryAddress,
+  restoreNote,
   type GitHubUser,
   type Repository,
   type RepositoryFullName,
@@ -55,12 +58,15 @@ type Modal =
   | "folder"
   | "sync"
   | "remove"
+  | "delete"
   | null;
 const sidebarVisibilityKey = "gitnote-sidebar-visibility";
 const exportUnsavedEdits =
   "Download or export any unsaved edits before closing or reloading this tab.";
 const pendingCount = (workspace: Workspace) =>
-  changes(workspace).length + pendingImages(workspace).length;
+  changes(workspace).length +
+  pendingImages(workspace).length +
+  pendingDeletions(workspace).length;
 
 function BranchName({ name }: { name: string }) {
   const [open, setOpen] = useState(false);
@@ -287,7 +293,8 @@ export default function App() {
   const note = workspace?.notes.find((n) => n.path === notePath);
   const dirty = workspace ? changes(workspace) : [];
   const pending = workspace ? pendingImages(workspace) : [];
-  const pendingTotal = dirty.length + pending.length;
+  const deleted = workspace ? pendingDeletions(workspace) : [];
+  const pendingTotal = dirty.length + pending.length + deleted.length;
   const repositoryToken = workspace && repositoryTokens.get(workspace.id);
   const syncToken = repositoryToken || token;
   const errorMessage = error instanceof Error ? error.message : error;
@@ -994,6 +1001,7 @@ export default function App() {
                             return null;
                           }
                         }}
+                        onDelete={() => openModal("delete")}
                       />
                     </>
                   ) : (
@@ -1056,6 +1064,49 @@ export default function App() {
                     </div>
                   </details>
                 ))}
+                {deleted.map((d) => (
+                  <details key={d.path}>
+                    <summary>
+                      <span className="change-kind deleted">D</span>
+                      <strong>{d.path}</strong>
+                      <span className="muted">Deleted</span>
+                      <ChevronRight
+                        className="change-chevron"
+                        size={16}
+                        aria-hidden="true"
+                      />
+                    </summary>
+                    <div className="diff deleted">
+                      <div>
+                        <h3>Before</h3>
+                        <pre>{d.base || "(Empty file)"}</pre>
+                      </div>
+                      <div>
+                        <h3>After</h3>
+                        <pre>(Deleted)</pre>
+                      </div>
+                    </div>
+                    <div className="change-actions">
+                      <button
+                        className="secondary"
+                        aria-label={`Restore ${d.path}`}
+                        disabled={disabled}
+                        onClick={() =>
+                          updateWorkspace(
+                            restoreNote(
+                              latestWorkspaces.current.find(
+                                (w) => w.id === workspace.id,
+                              )!,
+                              d.path,
+                            ),
+                          )
+                        }
+                      >
+                        Restore
+                      </button>
+                    </div>
+                  </details>
+                ))}
                 {pending.map((image) => (
                   <details key={image.path}>
                     <summary>
@@ -1112,6 +1163,7 @@ export default function App() {
               folder: "New folder",
               sync: "Sync changes",
               remove: "Remove local copy?",
+              delete: "Delete note?",
             }[modal]
           }
           busy={!!busy}
@@ -1499,8 +1551,9 @@ export default function App() {
                   await writes.current;
                   if (unsaved.current) return;
                   setModal(null);
+                  const syncedNotes = dirty.length + deleted.length;
                   setNotice(
-                    `Synced ${dirty.length} ${dirty.length === 1 ? "note" : "notes"}${pending.length ? ` and ${pending.length} ${pending.length === 1 ? "image" : "images"}` : ""} to GitHub. Commit ${next.head.slice(0, 8)}.`,
+                    `Synced ${syncedNotes} ${syncedNotes === 1 ? "note" : "notes"}${pending.length ? ` and ${pending.length} ${pending.length === 1 ? "image" : "images"}` : ""} to GitHub. Commit ${next.head.slice(0, 8)}.`,
                   );
                 });
               }}
@@ -1622,6 +1675,54 @@ export default function App() {
                   }
                 >
                   Remove local copy
+                </button>
+              </div>
+            </>
+          )}
+          {modal === "delete" && workspace && note && (
+            <>
+              {note.base === null ? (
+                <p>
+                  <strong>{note.path}</strong> was never synced, so deleting it
+                  removes it for good. It cannot be restored.
+                </p>
+              ) : (
+                <p>
+                  This deletes <strong>{note.path}</strong> from this device and
+                  removes it from the repository on GitHub on the next sync.
+                  Until then, you can restore it from Changes.
+                </p>
+              )}
+              {note.base !== null && note.content !== note.base && (
+                <p className="alert error">
+                  Its uncommitted edits will be discarded.
+                </p>
+              )}
+              <div className="dialog-actions">
+                <button
+                  className="secondary"
+                  disabled={!!busy}
+                  onClick={() => setModal(null)}
+                >
+                  Keep note
+                </button>
+                <button
+                  className="destructive"
+                  disabled={disabled}
+                  onClick={() => {
+                    updateWorkspace(
+                      deleteNote(
+                        latestWorkspaces.current.find(
+                          (w) => w.id === workspace.id,
+                        )!,
+                        note.path,
+                      ),
+                    );
+                    setNotePath("");
+                    setModal(null);
+                  }}
+                >
+                  Delete note
                 </button>
               </div>
             </>

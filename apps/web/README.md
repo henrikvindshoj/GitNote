@@ -32,9 +32,10 @@ Use **Appearance** in the sidebar to choose **System**, **Light**, or **Dark**. 
 3. Optionally connect in **GitHub account** to load and select repositories in **Add repository**. GitNote uses the account token for discovery and for repositories without an override.
 4. Browse folders, search the current folder, and create Markdown notes or nested folders. Existing `.md` and `.markdown` files are downloaded completely before a working copy is added.
 5. Write with the formatting toolbar or switch to **Source**. Edits save automatically in IndexedDB. **Changes** shows added/modified notes and their before/after text.
-6. Paste a PNG, JPEG, GIF, or WebP image (up to 5 MB) in **Write** or **Source**. GitNote saves it as `images/Pasted image YYYYMMDDHHmmss.png` in the note's folder and inserts a relative reference such as `![](images/Pasted%20image%2020231119174824.png)`. Clipboard content that also carries plain text, such as cells copied from a spreadsheet, pastes as text. Pasting works offline, and **Changes** lists the image as an added file.
-7. **Sync changes** creates one GitHub commit with all changed notes and pasted images, the commit message, and author details you supply. Sync does not pull or merge.
-8. Download an individual Markdown file or export all local note paths, bodies, and folders as JSON. Removing a local copy requires confirmation and never deletes the GitHub repository.
+6. Choose **Delete note** (the trash icon in the open note's header) and confirm to delete a note. A note that exists on GitHub becomes a pending deletion: it disappears from the file list and **Changes** lists it as deleted with a **Restore** button until the next sync removes it from the repository. Any unsynced edits to it are discarded. A note that was never synced is removed for good. Creating a note at the path of a pending deletion turns it into an ordinary edit of that file.
+7. Paste a PNG, JPEG, GIF, or WebP image (up to 5 MB) in **Write** or **Source**. GitNote saves it as `images/Pasted image YYYYMMDDHHmmss.png` in the note's folder and inserts a relative reference such as `![](images/Pasted%20image%2020231119174824.png)`. Clipboard content that also carries plain text, such as cells copied from a spreadsheet, pastes as text. Pasting works offline, and **Changes** lists the image as an added file.
+8. **Sync changes** creates one GitHub commit with all changed and deleted notes and pasted images, the commit message, and author details you supply. Sync does not pull or merge.
+9. Download an individual Markdown file or export all local note paths, bodies, and folders as JSON. Removing a local copy requires confirmation and never deletes the GitHub repository.
 
 Use **Repository settings** (the gear in the header) to set, replace, or clear its token, even offline. Clearing a repository token restores account fallback. A rejected token fails the operation with the credential you selected.
 
@@ -62,7 +63,7 @@ If you only want to download and read repositories, **Contents: Read-only** is s
 - Simple images such as `![alt](images/photo.png)` open in **Write** and keep their reference text unchanged. They render when the image was pasted on this device and is stored in IndexedDB. Repository images that were not pasted on this device, missing files, absolute URLs, and paths outside the repository show a placeholder with the alt text or path and are never fetched.
 - The JSON export and single-note Markdown download do not include images.
 - All non-Markdown files remain in the remote base tree. Hidden paths, symlinks, and submodules are not presented as editable notes. Empty folders remain local until they contain a committed note.
-- Sync checks the branch head and updates it without force. A changed remote branch or rejected update leaves local edits intact. Export and reconcile externally, then remove and re-add the copy to obtain a fresh snapshot. There is no pull, branch switching, conflict resolution, selective staging, note deletion, or note renaming yet.
+- Sync checks the branch head and updates it without force. A changed remote branch or rejected update leaves local edits intact. Export and reconcile externally, then remove and re-add the copy to obtain a fresh snapshot. There is no pull, branch switching, conflict resolution, selective staging, or note renaming yet.
 - If a network response is lost after GitHub accepts a commit, check GitHub before retrying. The app may still show local changes; it will refuse to overwrite the now-advanced remote branch.
 - Empty GitHub repositories must first be initialized with a commit. Truncated Git trees, more than 1,000 Markdown files, or more than 20 MB of Markdown are rejected rather than partially downloaded. GitHub API rate limits apply; connecting an account is useful for repositories with many notes.
 
@@ -76,13 +77,13 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Unit tests cover path validation, collisions, dirty state, IndexedDB persistence, UTF-8 downloads, API pagination, commit construction, image type detection, naming and path resolution, image blob uploads, and rejected writes. Playwright tests use a mocked GitHub API and a real production build to cover rich/source editing, pasting and rendering images, persistence, folders, discovery, sync, mobile navigation, removal, offline reloads, rejected syncs, storage failures, and protection against competing tabs. They never write to a real repository.
+Unit tests cover path validation, collisions, dirty state, IndexedDB persistence, UTF-8 downloads, API pagination, commit construction, image type detection, naming and path resolution, image blob uploads, note deletion and restore, deletion commits, and rejected writes. Playwright tests use a mocked GitHub API and a real production build to cover rich/source editing, pasting and rendering images, persistence, folders, discovery, sync, mobile navigation, removal, note deletion and restore, offline reloads, rejected syncs, storage failures, and protection against competing tabs. They never write to a real repository.
 
 ## Code layout
 
 - `src/App.tsx`: repository/account UI and local state coordination.
 - `src/NoteEditor.tsx`: Tiptap rich Markdown editor, source editing, and file downloads.
-- `src/model.ts`: platform-specific models, path validation, and change detection.
+- `src/model.ts`: platform-specific models, path validation, change detection, and pending note deletions.
 - `src/images.ts`: pasted image type checks, naming, storage in the workspace, and relative path resolution.
 - `src/storage.ts`: transactional IndexedDB persistence.
 - `src/github.ts`: GitHub REST download and optimistic commit/update adapter.
