@@ -19,6 +19,7 @@
     "@tiptap/extension-image": "^3.35.1",
     "@tiptap/extension-paragraph": "^3.35.1",
     "@tiptap/markdown": "^3.35.1",
+    "@tiptap/pm": "^3.35.1",
     "@tiptap/react": "^3.35.1",
     "@tiptap/starter-kit": "^3.35.1",
     "lucide-react": "^1.87.0",

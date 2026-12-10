@@ -993,6 +993,173 @@ test("shows images at an Obsidian-style width and keeps the width in the Markdow
   await expect(page.getByLabel("Markdown source")).toHaveValue(source);
 });
 
+async function serveNote(page: Page, sha: string, content: string) {
+  await page.route(
+    `https://api.github.com/repositories/1/git/blobs/${sha}`,
+    (route) =>
+      route.fulfill({
+        json: {
+          encoding: "base64",
+          content: Buffer.from(content).toString("base64"),
+        },
+      }),
+  );
+}
+
+function countImageRequests(page: Page) {
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/git/blobs/image1"))
+      requests.push(request.url());
+  });
+  return requests;
+}
+
+test("loads an image from the repository once, keeps it offline, and never lists it as a change", async ({
+  page,
+  context,
+}) => {
+  await mockGitHub(page);
+  const content = "# Ideas\n\n![Photo](../image.png)\n\n![Again](../image.png)";
+  await serveNote(page, "blob2", content);
+  const requests = countImageRequests(page);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(
+    "https://api.github.com/repositories/1/git/blobs/image1",
+    async (route) => {
+      await held;
+      await route.fulfill({
+        json: {
+          encoding: "base64",
+          // GitHub wraps base64 blob content across lines.
+          content: Buffer.from(png)
+            .toString("base64")
+            .replace(/.{20}/g, "$&\n"),
+        },
+      });
+    },
+  );
+  await addRepository(page);
+  await page
+    .getByRole("button", { name: /ideas/ })
+    .filter({ has: page.locator("svg") })
+    .first()
+    .click();
+  await page.getByRole("button", { name: /advanced.md/ }).click();
+  await expect(
+    page.getByRole("button", { name: "Write", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  const placeholders = page.locator(".tiptap .image-placeholder");
+  await expect(placeholders).toHaveText(["Photo", "Again"]);
+  await expect.poll(() => requests.length).toBe(1);
+
+  // Edits made while the image downloads stay, and so does their undo history.
+  const editor = page.getByRole("textbox", { name: "Note content" });
+  await page.locator(".tiptap h1").click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" typed");
+  await expect(
+    page.getByText("Uncommitted changes", { exact: true }),
+  ).toBeVisible();
+  release();
+  // ProseMirror adds a src-less separator img next to inline images.
+  const images = page.locator(".tiptap img:not(.ProseMirror-separator)");
+  await expect(images).toHaveCount(2);
+  await expect(placeholders).toHaveCount(0);
+  for (const [index, alt] of ["Photo", "Again"].entries()) {
+    await expect(images.nth(index)).toHaveAttribute("src", /^blob:/);
+    await expect(images.nth(index)).toHaveAttribute("alt", alt);
+    await expect(images.nth(index)).toHaveJSProperty("naturalWidth", 1);
+  }
+  await expect(editor).toBeFocused();
+  await expect(page.locator(".tiptap h1")).toHaveText("Ideas typed");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.locator(".tiptap h1")).toHaveText("Ideas");
+  await expect(page.getByText("No uncommitted changes")).toBeVisible();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(page.getByLabel("Markdown source")).toHaveValue(content);
+  await page.getByRole("button", { name: "Write", exact: true }).click();
+  await expect(images).toHaveCount(2);
+
+  await page.getByRole("button", { name: "Changes 0", exact: true }).click();
+  await expect(page.getByText("Everything is up to date.")).toBeVisible();
+  await expect(page.locator(".sidebar")).not.toContainText("image.png");
+  await expect(
+    page.getByRole("button", { name: "Sync changes", exact: true }),
+  ).toBeDisabled();
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+  expect(requests).toHaveLength(1);
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText("Offline · keep writing")).toBeVisible();
+  await page
+    .getByRole("button", { name: /ideas/ })
+    .filter({ has: page.locator("svg") })
+    .first()
+    .click();
+  await page.getByRole("button", { name: /advanced.md/ }).click();
+  await expect(images).toHaveCount(2);
+  await expect(images.first()).toHaveAttribute("src", /^blob:/);
+  await expect(images.first()).toHaveJSProperty("naturalWidth", 1);
+  await expect(
+    page.getByRole("button", { name: "Changes 0", exact: true }),
+  ).toBeVisible();
+  expect(requests).toHaveLength(1);
+});
+
+test("keeps the placeholder and an editable note when a repository image cannot load, then retries on reopening", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await serveNote(
+    page,
+    "blob1",
+    "# Photos\n\n![Photo](image.png)\n\n![Again](./image.png)\n",
+  );
+  const requests = countImageRequests(page);
+  await page.route(
+    "https://api.github.com/repositories/1/git/blobs/image1",
+    (route) => route.fulfill({ status: 403, json: { message: "Forbidden" } }),
+  );
+  await addRepository(page);
+  await page.getByRole("button", { name: /README.md/ }).click();
+  const placeholders = page.locator(".tiptap .image-placeholder");
+  await expect(placeholders).toHaveText(["Photo", "Again"]);
+  await expect(page.getByRole("img", { name: "Photo" })).toBeVisible();
+  await expect.poll(() => requests.length).toBe(1);
+  await page.locator(".tiptap h1").click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" edited");
+  await expect(page.locator(".tiptap h1")).toHaveText("Photos edited");
+  await expect(
+    page.getByText("Uncommitted changes", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(placeholders).toHaveCount(2);
+  await expect(
+    page.locator(".tiptap img:not(.ProseMirror-separator)"),
+  ).toHaveCount(0);
+  expect(requests).toHaveLength(1);
+
+  await page
+    .getByRole("button", { name: /ideas/ })
+    .filter({ has: page.locator("svg") })
+    .first()
+    .click();
+  await page.getByRole("button", { name: /advanced.md/ }).click();
+  await page.getByRole("button", { name: "Parent folder" }).click();
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await expect(placeholders).toHaveText(["Photo", "Again"]);
+  await expect.poll(() => requests.length).toBe(2);
+  await expect(page.locator(".tiptap h1")).toHaveText("Photos edited");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Changes 1", exact: true }),
+  ).toBeVisible();
+});
+
 test("saves a repository token for its copy and syncs with it after a reload", async ({
   page,
 }) => {
