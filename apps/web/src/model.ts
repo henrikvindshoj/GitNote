@@ -191,6 +191,51 @@ export function restoreNote(workspace: Workspace, path: string): Workspace {
   };
 }
 
+// Apply a sync of `sent` to `current`, the copy as it is now, so edits made while it ran stay pending.
+export function applySyncResult(
+  sent: Workspace,
+  synced: Workspace,
+  current: Workspace,
+): Workspace {
+  const sentNotes = new Map(sent.notes.map((n) => [n.path, n.content]));
+  const sentDeletions = new Set(pendingDeletions(sent).map((d) => d.path));
+  const sentImages = new Set(
+    (sent.images ?? []).filter((i) => !i.synced).map((i) => i.path),
+  );
+  const notes = current.notes.map((note) =>
+    sentNotes.has(note.path)
+      ? { ...note, base: sentNotes.get(note.path)! }
+      : sentDeletions.has(note.path)
+        ? { ...note, base: null }
+        : note,
+  );
+  // A note that was sent and has since been deleted now exists remotely with the sent content.
+  const removed = sent.notes
+    .filter((n) => !current.notes.some((c) => c.path === n.path))
+    .map((n) => ({ path: n.path, base: n.content }));
+  const deletions = [
+    ...pendingDeletions(current).filter(
+      (d) => !sentDeletions.has(d.path) && !sentNotes.has(d.path),
+    ),
+    ...removed,
+  ];
+  return {
+    ...current,
+    fullName: synced.fullName,
+    head: synced.head,
+    tree: synced.tree,
+    entries: synced.entries,
+    notes,
+    ...((current.deletions || deletions.length > 0) && { deletions }),
+    ...(current.images && {
+      images: current.images.map((image) =>
+        sentImages.has(image.path) ? { ...image, synced: true } : image,
+      ),
+    }),
+    updatedAt: synced.updatedAt,
+  };
+}
+
 // A plain `![alt](dest)` round-trips through Write unchanged; titles, escapes and non-ASCII destinations may not.
 const simpleImage =
   /^!\[[^[\]\\*_`<>\r\n]*\]\((?:(?![()<>"'\\])[\x21-\x7e])+\)/;
