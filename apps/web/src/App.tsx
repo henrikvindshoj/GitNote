@@ -32,6 +32,7 @@ import {
 import {
   addPath,
   AmbiguousRepositoryAddressError,
+  applySyncResult,
   changes,
   deleteNote,
   fileName,
@@ -43,7 +44,7 @@ import {
   type RepositoryFullName,
   type Workspace,
 } from "./model";
-import { GitHubClient, GitHubRequestError } from "./github";
+import { GitHubClient, GitHubRequestError, validEmail } from "./github";
 import {
   addImage,
   describeImage,
@@ -53,6 +54,12 @@ import {
 } from "./images";
 import { loadWorkspaces, removeWorkspace, saveWorkspace } from "./storage";
 import { readRepositoryToken, saveRepositoryToken } from "./tokens";
+import {
+  autoSyncIntervals,
+  readAutoSync,
+  saveAutoSync,
+  type AutoSyncSetting,
+} from "./autoSync";
 import AppearanceSelect from "./AppearanceSelect";
 import NoteEditor, { downloadText } from "./NoteEditor";
 
@@ -88,6 +95,17 @@ const pendingCount = (workspace: Workspace) =>
   changes(workspace).length +
   pendingImages(workspace).length +
   pendingDeletions(workspace).length;
+type AutoSyncTarget = {
+  copy: Workspace;
+  token: string;
+  author: string;
+  email: string;
+};
+function syncedNotice(sent: Workspace, head: string) {
+  const notes = changes(sent).length + pendingDeletions(sent).length;
+  const images = pendingImages(sent).length;
+  return `Synced ${notes} ${notes === 1 ? "note" : "notes"}${images ? ` and ${images} ${images === 1 ? "image" : "images"}` : ""} to GitHub. Commit ${head.slice(0, 8)}.`;
+}
 
 function BranchName({ name }: { name: string }) {
   const [open, setOpen] = useState(false);
@@ -215,6 +233,12 @@ export default function App() {
   const [message, setMessage] = useState("Update notes");
   const [author, setAuthor] = useState(() => readSetting(authorNameKey));
   const [email, setEmail] = useState(() => readSetting(authorEmailKey));
+  const [autoSync, setAutoSync] = useState(() => readAutoSync());
+  const [autoSyncing, setAutoSyncing] = useState(false);
+  const autoSyncInFlight = useRef(false);
+  // The copy a failed auto sync sent; ticks skip until the copy changes.
+  const autoSyncFailedCopy = useRef<Workspace>(undefined);
+  const autoSyncError = useRef<string | Error>("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState<string | Error>("");
   const [notice, setNotice] = useState("");
@@ -319,6 +343,84 @@ export default function App() {
     (workspace && repositoryTokens.get(workspace.id)) ?? "";
   const errorMessage = error instanceof Error ? error.message : error;
   const disabled = !!busy || !loaded || !hasLock;
+  // Rebuilt on every render so a timer tick checks the current state.
+  const autoSyncTarget = useRef<() => AutoSyncTarget | undefined>(undefined);
+  autoSyncTarget.current = () => {
+    const copy = latestWorkspaces.current.find((w) => w.id === selected);
+    const token = repositoryTokens.get(selected);
+    if (
+      autoSync.enabled &&
+      copy &&
+      pendingCount(copy) &&
+      online &&
+      hasLock &&
+      token &&
+      author.trim() &&
+      validEmail(email) &&
+      !busy &&
+      !modal &&
+      !document.querySelector("dialog[open]") &&
+      copy !== autoSyncFailedCopy.current
+    )
+      return { copy, token, author, email };
+  };
+  const autoSyncTick = useRef<() => Promise<void>>(undefined);
+  autoSyncTick.current = async () => {
+    if (autoSyncInFlight.current || !autoSyncTarget.current?.()) return;
+    autoSyncInFlight.current = true;
+    try {
+      await writes.current;
+      const target = unsaved.current ? undefined : autoSyncTarget.current?.();
+      if (!target) return;
+      const sent = target.copy;
+      setAutoSyncing(true);
+      try {
+        const synced = await new GitHubClient(target.token).sync(
+          sent,
+          "Update notes",
+          target.author,
+          target.email,
+          async (repository) => {
+            await persistVerifiedRepository(repository);
+          },
+        );
+        // Read and replace the newest copy in one step so edits made during the sync are kept.
+        const current = latestWorkspaces.current.find((w) => w.id === sent.id);
+        if (!current) return;
+        updateWorkspace(applySyncResult(sent, synced, current));
+        const failure = autoSyncError.current;
+        autoSyncError.current = "";
+        if (failure) setError((shown) => (shown === failure ? "" : shown));
+        setNotice(syncedNotice(sent, synced.head));
+      } catch (cause) {
+        autoSyncFailedCopy.current = sent;
+        autoSyncError.current =
+          cause instanceof Error
+            ? cause
+            : "Something went wrong. Please try again.";
+        setError(autoSyncError.current);
+      } finally {
+        setAutoSyncing(false);
+      }
+    } finally {
+      autoSyncInFlight.current = false;
+    }
+  };
+  useEffect(() => {
+    if (!autoSync.enabled) return;
+    const timer = setInterval(
+      () => void autoSyncTick.current?.(),
+      autoSync.minutes * 60_000,
+    );
+    return () => clearInterval(timer);
+  }, [autoSync.enabled, autoSync.minutes]);
+  useEffect(() => {
+    autoSyncFailedCopy.current = undefined;
+  }, [selected, repositoryToken, autoSync.enabled, autoSync.minutes]);
+  function changeAutoSync(next: AutoSyncSetting) {
+    setAutoSync(next);
+    saveAutoSync(next);
+  }
   let fullName: RepositoryFullName | undefined;
   let addressError: unknown;
   try {
@@ -419,8 +521,8 @@ export default function App() {
   }
   async function persistVerifiedRepository(repository: Repository) {
     const id = String(repository.id);
-    const existing = workspaces.find((w) => w.id === id);
-    const matchingCopies = workspaces.filter(
+    const existing = latestWorkspaces.current.find((w) => w.id === id);
+    const matchingCopies = latestWorkspaces.current.filter(
       (w) =>
         w.id !== id &&
         w.fullName.toLowerCase() === repository.full_name.toLowerCase(),
@@ -752,7 +854,7 @@ export default function App() {
               className="primary sync-button"
               aria-label="Sync changes"
               title="Sync changes"
-              disabled={disabled || !online || !pendingTotal}
+              disabled={disabled}
               onClick={() => openModal("sync")}
             >
               <RefreshCw size={16} />
@@ -1146,8 +1248,9 @@ export default function App() {
                 <p className="changes-note">
                   Sync commits all changed{" "}
                   {pending.length ? "notes and images" : "notes"}. It does not
-                  pull or merge remote changes. Empty folders stay local until
-                  they contain a committed note.
+                  pull or merge remote changes. Auto sync, when turned on in
+                  Sync changes, does the same while GitNote is open. Empty
+                  folders stay local until they contain a committed note.
                 </p>
               </section>
             )}
@@ -1372,7 +1475,13 @@ export default function App() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (disabled || !online || !repositoryToken || !pendingTotal)
+                if (
+                  disabled ||
+                  autoSyncing ||
+                  !online ||
+                  !repositoryToken ||
+                  !pendingTotal
+                )
                   return;
                 void run("Committing and syncing…", async () => {
                   await writes.current;
@@ -1396,27 +1505,28 @@ export default function App() {
                   await writes.current;
                   if (unsaved.current) return;
                   setModal(null);
-                  const syncedNotes = dirty.length + deleted.length;
-                  setNotice(
-                    `Synced ${syncedNotes} ${syncedNotes === 1 ? "note" : "notes"}${pending.length ? ` and ${pending.length} ${pending.length === 1 ? "image" : "images"}` : ""} to GitHub. Commit ${next.head.slice(0, 8)}.`,
-                  );
+                  setNotice(syncedNotice(workspace, next.head));
                 });
               }}
             >
-              <p>
-                Create one commit with all{" "}
-                <strong>
-                  {pendingTotal} changed {pending.length ? "files" : "notes"}
-                </strong>{" "}
-                and update <strong>{workspace.branch}</strong>
-                {reusedAddress(workspace) && (
-                  <>
-                    {" "}
-                    in <strong>{workspaceLabel}</strong>
-                  </>
-                )}
-                . Remote changes will never be overwritten.
-              </p>
+              {pendingTotal ? (
+                <p>
+                  Create one commit with all{" "}
+                  <strong>
+                    {pendingTotal} changed {pending.length ? "files" : "notes"}
+                  </strong>{" "}
+                  and update <strong>{workspace.branch}</strong>
+                  {reusedAddress(workspace) && (
+                    <>
+                      {" "}
+                      in <strong>{workspaceLabel}</strong>
+                    </>
+                  )}
+                  . Remote changes will never be overwritten.
+                </p>
+              ) : (
+                <p>Everything is up to date. There is nothing to commit.</p>
+              )}
               {!repositoryToken && (
                 <p className="alert">
                   Set a repository token in Repository settings before syncing.{" "}
@@ -1460,11 +1570,55 @@ export default function App() {
                   }}
                 />
               </label>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={autoSync.enabled}
+                  aria-describedby="auto-sync-hint"
+                  onChange={(e) =>
+                    changeAutoSync({ ...autoSync, enabled: e.target.checked })
+                  }
+                />
+                Auto sync
+              </label>
+              <label>
+                Interval
+                <select
+                  value={autoSync.minutes}
+                  disabled={!autoSync.enabled}
+                  onChange={(e) =>
+                    changeAutoSync({
+                      ...autoSync,
+                      minutes: autoSyncIntervals.find(
+                        (minutes) => String(minutes) === e.target.value,
+                      )!,
+                    })
+                  }
+                >
+                  {autoSyncIntervals.map((minutes) => (
+                    <option key={minutes} value={minutes}>
+                      {minutes === 1
+                        ? "Every minute"
+                        : `Every ${minutes} minutes`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="muted" id="auto-sync-hint">
+                While GitNote is open in this browser, auto sync commits and
+                pushes all changes to {workspace.branch} with the message
+                “Update notes” and the author above. It never overwrites remote
+                changes.
+              </p>
               <div className="dialog-actions">
                 <button
                   className="primary"
                   disabled={
-                    disabled || !online || !repositoryToken || !pendingTotal
+                    disabled ||
+                    autoSyncing ||
+                    !online ||
+                    !repositoryToken ||
+                    !pendingTotal
                   }
                 >
                   <RefreshCw size={16} />
@@ -1496,7 +1650,7 @@ export default function App() {
                 </button>
                 <button
                   className="destructive"
-                  disabled={!!busy}
+                  disabled={!!busy || autoSyncing}
                   onClick={() =>
                     void run("Removing local copy…", async () => {
                       await writes.current;
