@@ -15,7 +15,7 @@ The initial product should target iPhone and iPad, with macOS support designed i
 - **Interoperable:** users can open a working copy in Obsidian or another file-based Markdown editor.
 - **Safe by default:** destructive Git operations require explicit confirmation and recoverable operations are preferred.
 - **Progressive complexity:** basic edit/commit/push flows stay simple, while branches, diffs, and conflict tools are available when needed.
-- **User-controlled sync:** edits save automatically, but commits, pulls, and pushes are explicit in the first version.
+- **User-controlled sync:** edits save automatically, but commits, pulls, and pushes are explicit in the first version. The web client now also offers opt-in auto sync, off by default, that commits and pushes on a timer while it is open.
 
 ## 2. Primary user journeys
 
@@ -73,7 +73,7 @@ The round trip in this final journey is a release-blocking capability, not an op
 - Pull request creation/review, issues, discussions, and GitHub Actions.
 - Rich WYSIWYG or block editing.
 - Real-time collaboration.
-- Automatic background commits or pushes.
+- Automatic background commits or pushes (the web client now offers opt-in auto sync, off by default, while it is open).
 - Full graphical merge editor; MVP can provide a clear conflict list and source-marker editor.
 - Git LFS downloads/uploads, submodules, sparse checkout, worktrees, and signing commits.
 - Non-GitHub remotes, SSH keys, self-hosted GitHub Enterprise, and multiple GitHub accounts.
