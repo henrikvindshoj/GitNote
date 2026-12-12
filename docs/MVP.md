@@ -47,7 +47,7 @@ The OAuth request uses the `repo` scope. Clone and push authentication use in-me
 
 ## Web counterpart
 
-The React client now implements the same core browsing, writing, folders, change-review, and explicit-sync loop. Browser copies persist in IndexedDB; production application assets are cached for offline use. Its authentication is one optional token per repository, saved in browser local storage, and sync creates commits via GitHub’s API rather than a local Git engine.
+The React client now implements the same core browsing, writing, folders, change-review, and explicit-sync loop, plus optional auto sync (off by default) that commits and pushes on a 1, 5 or 10 minute timer while the tab is open. Browser copies persist in IndexedDB; production application assets are cached for offline use. Its authentication is one optional token per repository, saved in browser local storage, and sync creates commits via GitHub’s API rather than a local Git engine.
 
 Web acceptance checks and browser-specific limitations are maintained in the [web README](../apps/web/README.md). Automated browser tests cover the workflow against a mocked GitHub API, including offline reopening and a mobile viewport. Apple Files integration and local Git clones remain native-only capabilities.
 

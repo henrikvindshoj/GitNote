@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   addPath,
   AmbiguousRepositoryAddressError,
+  applySyncResult,
   changes,
   deleteNote,
   pendingDeletions,
@@ -188,6 +189,128 @@ describe("note deletion", () => {
     expect("deletions" in fixture).toBe(false);
     expect(pendingDeletions(fixture)).toEqual([]);
     expect(addPath(fixture, "new", false).deletions).toBeUndefined();
+  });
+});
+describe("applying a sync result", () => {
+  const sent: Workspace = {
+    ...fixture,
+    notes: [
+      { path: "README.md", content: "# Hello\n", base: "# Hello\n" },
+      { path: "ideas/a.md", content: "Edited", base: "A" },
+      { path: "ideas/new.md", content: "Draft", base: null },
+    ],
+    deletions: [{ path: "old.md", base: "Old" }],
+    directories: ["ideas"],
+    images: [image],
+  };
+  // What GitHubClient.sync returns for `sent`.
+  const synced: Workspace = {
+    ...sent,
+    head: "newcommit",
+    tree: "newtree",
+    entries: fixture.entries,
+    notes: sent.notes.map((note) => ({ ...note, base: note.content })),
+    deletions: [],
+    images: [{ ...image, synced: true }],
+    updatedAt: "2026-01-02T00:00:00Z",
+  };
+  const note = (workspace: Workspace, path: string) =>
+    workspace.notes.find((n) => n.path === path);
+  it("matches the sync result when nothing changed during the sync", () => {
+    expect(applySyncResult(sent, synced, sent)).toEqual(synced);
+    const legacy = { ...fixture, notes: [{ ...fixture.notes[0], base: "A" }] };
+    const result = applySyncResult(
+      legacy,
+      { ...legacy, notes: fixture.notes },
+      legacy,
+    );
+    expect(result).toEqual({ ...legacy, notes: fixture.notes });
+  });
+  it("keeps an edit to a sent note pending against the sent content", () => {
+    const current = {
+      ...sent,
+      notes: sent.notes.map((n) =>
+        n.path === "ideas/a.md" ? { ...n, content: "Edited again" } : n,
+      ),
+    };
+    const result = applySyncResult(sent, synced, current);
+    expect(note(result, "ideas/a.md")).toEqual({
+      path: "ideas/a.md",
+      content: "Edited again",
+      base: "Edited",
+    });
+    expect(changes(result).map((n) => n.path)).toEqual(["ideas/a.md"]);
+    expect(result.head).toBe("newcommit");
+    expect(result.tree).toBe("newtree");
+  });
+  it("keeps a note added during the sync as new", () => {
+    const current = addPath(
+      { ...sent, directories: ["ideas", "later"] },
+      "later/b",
+      false,
+    );
+    const result = applySyncResult(sent, synced, current);
+    expect(note(result, "later/b.md")).toEqual({
+      path: "later/b.md",
+      content: "",
+      base: null,
+    });
+    expect(changes(result).map((n) => n.path)).toEqual(["later/b.md"]);
+    expect(result.directories).toEqual(["ideas", "later"]);
+    expect(pendingDeletions(result)).toEqual([]);
+  });
+  it("records a deletion for a sent note deleted during the sync", () => {
+    const wasNew = applySyncResult(
+      sent,
+      synced,
+      deleteNote(sent, "ideas/new.md"),
+    );
+    expect(note(wasNew, "ideas/new.md")).toBeUndefined();
+    expect(pendingDeletions(wasNew)).toEqual([
+      { path: "ideas/new.md", base: "Draft" },
+    ]);
+    const existed = applySyncResult(
+      sent,
+      synced,
+      deleteNote(sent, "ideas/a.md"),
+    );
+    expect(note(existed, "ideas/a.md")).toBeUndefined();
+    expect(pendingDeletions(existed)).toEqual([
+      { path: "ideas/a.md", base: "Edited" },
+    ]);
+    expect(changes(existed)).toEqual([]);
+  });
+  it("treats a pending deletion recreated during the sync as a new note", () => {
+    const recreated = addPath(sent, "old", false);
+    expect(pendingDeletions(recreated)).toEqual([]);
+    const result = applySyncResult(sent, synced, recreated);
+    expect(note(result, "old.md")).toEqual({
+      path: "old.md",
+      content: "",
+      base: null,
+    });
+    expect(pendingDeletions(result)).toEqual([]);
+    const restored = applySyncResult(sent, synced, restoreNote(sent, "old.md"));
+    expect(note(restored, "old.md")).toEqual({
+      path: "old.md",
+      content: "Old",
+      base: null,
+    });
+    expect(changes(restored).map((n) => n.path)).toEqual(["old.md"]);
+  });
+  it("leaves deletions made during the sync pending", () => {
+    const result = applySyncResult(sent, synced, deleteNote(sent, "README.md"));
+    expect(pendingDeletions(result)).toEqual([
+      { path: "README.md", base: "# Hello\n" },
+    ]);
+  });
+  it("keeps an image pasted during the sync unsynced", () => {
+    const pasted = { ...image, path: "images/b.png" };
+    const result = applySyncResult(sent, synced, {
+      ...sent,
+      images: [...sent.images!, pasted],
+    });
+    expect(result.images).toEqual([{ ...image, synced: true }, pasted]);
   });
 });
 describe("source mode", () => {

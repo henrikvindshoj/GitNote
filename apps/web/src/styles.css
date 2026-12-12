@@ -1081,6 +1081,32 @@ input:not(.search input) {
 dialog label input {
   margin-top: 7px;
 }
+dialog label.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+dialog label.checkbox input {
+  width: auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+dialog label select {
+  display: block;
+  width: 100%;
+  margin-top: 7px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 10px 12px;
+  font-size: 12px;
+}
+dialog label select:disabled {
+  background: var(--subtle);
+  color: var(--muted);
+  cursor: not-allowed;
+}
 dialog .muted {
   font-size: 11px;
   margin-top: 13px;

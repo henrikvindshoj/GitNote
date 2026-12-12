@@ -1087,7 +1087,7 @@ test("loads an image from the repository once, keeps it offline, and never lists
   await expect(page.locator(".sidebar")).not.toContainText("image.png");
   await expect(
     page.getByRole("button", { name: "Sync changes", exact: true }),
-  ).toBeDisabled();
+  ).toBeEnabled();
   await expect(page.getByText("Saved on this device")).toBeVisible();
   expect(requests).toHaveLength(1);
 
@@ -1376,6 +1376,358 @@ test("remembers the commit author name and email after a reload", async ({
   expect(writes[1].body).toMatchObject({
     author: { name: "Writer", email: "writer@example.com" },
   });
+});
+
+// Installs the fake clock before navigation, then opens README.md in Source with one pending edit.
+async function openAutoSyncRepository(page: Page, token = true) {
+  await page.clock.install();
+  const writes = await mockGitHub(page);
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.origin === "https://api.github.com")
+      requests.push(`${request.method()} ${url.pathname}`);
+  });
+  await addRepository(page);
+  if (token) await setRepositoryToken(page);
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  const source = page.getByLabel("Markdown source");
+  await source.fill("# Auto synced\n");
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+  requests.length = 0;
+  return { writes, requests, source };
+}
+
+async function setAutoSync(
+  page: Page,
+  change: (dialog: Locator) => Promise<unknown>,
+) {
+  await page.getByRole("button", { name: /^Sync changes/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Sync changes" });
+  await change(dialog);
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+async function turnOnAutoSync(page: Page, interval = "Every minute") {
+  await setAutoSync(page, async (dialog) => {
+    await fillAuthor(page);
+    await dialog.getByRole("checkbox", { name: "Auto sync" }).check();
+    await dialog.getByLabel("Interval").selectOption({ label: interval });
+  });
+}
+
+// Lets a tick that was due finish before asserting that it sent nothing.
+async function settle(page: Page) {
+  await page.waitForTimeout(300);
+}
+
+const writePaths = (writes: { method: string; path: string }[]) =>
+  writes.map(({ method, path }) => `${method} ${path}`);
+const syncWrites = [
+  "POST /repositories/1/git/trees",
+  "POST /repositories/1/git/commits",
+  "PATCH /repositories/1/git/refs/heads/main",
+];
+
+test("auto sync is off by default and commits nothing", async ({ page }) => {
+  const { writes } = await openAutoSyncRepository(page);
+  await setAutoSync(page, async (dialog) => {
+    await fillAuthor(page);
+    await expect(
+      dialog.getByRole("checkbox", { name: "Auto sync" }),
+    ).not.toBeChecked();
+    const interval = dialog.getByLabel("Interval");
+    await expect(interval).toBeDisabled();
+    await expect(interval.locator("option:checked")).toHaveText(
+      "Every 5 minutes",
+    );
+  });
+  await page.clock.runFor("15:00");
+  await settle(page);
+  expect(writes).toEqual([]);
+  await expect(
+    page.getByRole("button", { name: "Changes 1", exact: true }),
+  ).toBeVisible();
+});
+
+test("auto sync commits pending changes on the interval without interrupting the editor", async ({
+  page,
+}) => {
+  const { writes, source } = await openAutoSyncRepository(page);
+  await setAutoSync(page, async (dialog) => {
+    await fillAuthor(page);
+    const checkbox = dialog.getByRole("checkbox", { name: "Auto sync" });
+    await expect(checkbox).toHaveAccessibleDescription(
+      /While GitNote is open in this browser, auto sync commits and pushes all changes to main with the message “Update notes” and the author above\. It never overwrites remote changes\./,
+    );
+    await checkbox.check();
+    await dialog.getByLabel("Interval").selectOption({ label: "Every minute" });
+    await expect(dialog).toBeVisible();
+    expect(writes).toEqual([]);
+  });
+  await source.focus();
+  await page.clock.runFor("00:58");
+  await settle(page);
+  expect(writes).toEqual([]);
+  await page.clock.runFor("00:03");
+  await expect(
+    page.getByText("Synced 1 note to GitHub. Commit newcommi."),
+  ).toBeVisible();
+  expect(writePaths(writes)).toEqual(syncWrites);
+  expect(writes[0].body).toMatchObject({
+    tree: [{ path: "README.md", content: "# Auto synced\n" }],
+  });
+  expect(writes[1].body).toMatchObject({
+    message: "Update notes",
+    author: { name: "Writer", email: "writer@example.com" },
+    parents: ["head1"],
+  });
+  await expect(
+    page.getByRole("button", { name: "Changes 0", exact: true }),
+  ).toBeVisible();
+  await expect(source).toBeEnabled();
+  await expect(source).toBeFocused();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("auto sync applies interval changes and turning off straight away", async ({
+  page,
+}) => {
+  const { writes, source } = await openAutoSyncRepository(page);
+  await turnOnAutoSync(page, "Every 10 minutes");
+  await page.clock.runFor("05:00");
+  await settle(page);
+  expect(writes).toEqual([]);
+  await setAutoSync(page, (dialog) =>
+    dialog.getByLabel("Interval").selectOption({ label: "Every minute" }),
+  );
+  await page.clock.runFor("01:01");
+  await expect(page.getByText("Synced 1 note to GitHub.")).toBeVisible();
+  expect(writePaths(writes)).toEqual(syncWrites);
+
+  await setAutoSync(page, (dialog) =>
+    dialog.getByRole("checkbox", { name: "Auto sync" }).uncheck(),
+  );
+  await source.fill("# Not synced automatically\n");
+  await page.clock.runFor("15:00");
+  await settle(page);
+  expect(writes).toHaveLength(3);
+  await expect(
+    page.getByRole("button", { name: "Changes 1", exact: true }),
+  ).toBeVisible();
+});
+
+test("auto sync skips silently when it cannot or should not sync", async ({
+  page,
+  context,
+}) => {
+  const { writes, requests, source } = await openAutoSyncRepository(
+    page,
+    false,
+  );
+  const dialog = page.getByRole("dialog");
+  const expectSkipped = async () => {
+    await page.clock.runFor("03:00");
+    await settle(page);
+    expect(requests).toEqual([]);
+    await expect(page.locator(".alert")).toHaveCount(0);
+  };
+  await turnOnAutoSync(page);
+  await expectSkipped();
+
+  await setRepositoryToken(page);
+  for (const email of ["writer@", ""]) {
+    await setAutoSync(page, (sync) =>
+      sync.getByLabel("Author email").fill(email),
+    );
+    await expectSkipped();
+  }
+  await setAutoSync(page, (sync) =>
+    sync.getByLabel("Author email").fill("writer@example.com"),
+  );
+
+  await context.setOffline(true);
+  await expect(page.getByText("Offline · keep writing")).toBeVisible();
+  await expectSkipped();
+  await context.setOffline(false);
+
+  await page.getByRole("button", { name: /^Sync changes/ }).click();
+  await expect(dialog).toBeVisible();
+  await page.clock.runFor("03:00");
+  await settle(page);
+  expect(requests).toEqual([]);
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await page
+    .getByRole("button", { name: "Repository settings", exact: true })
+    .click();
+  await expect(dialog).toBeVisible();
+  await page.clock.runFor("03:00");
+  await settle(page);
+  expect(requests).toEqual([]);
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+
+  await source.fill("# A place for ideas\n\nStart writing here.\n");
+  await expect(
+    page.getByRole("button", { name: "Changes 0", exact: true }),
+  ).toBeVisible();
+  await expectSkipped();
+
+  await source.fill("# Auto synced\n");
+  await page.clock.runFor("01:01");
+  await expect(page.getByText("Synced 1 note to GitHub.")).toBeVisible();
+  expect(writePaths(writes)).toEqual(syncWrites);
+});
+
+test("auto sync keeps edits made while it runs", async ({ page }) => {
+  const { writes, source } = await openAutoSyncRepository(page);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/git/commits", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.fallback();
+  });
+  await turnOnAutoSync(page);
+  const commit = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" && request.url().endsWith("/git/commits"),
+  );
+  await page.clock.runFor("01:01");
+  await commit;
+  await source.evaluate((element: HTMLTextAreaElement) => {
+    element.focus();
+    element.setSelectionRange(element.value.length, element.value.length);
+  });
+  await page.keyboard.type("Typed while syncing.\n");
+  const edited = "# Auto synced\nTyped while syncing.\n";
+  await expect(source).toHaveValue(edited);
+
+  await page.getByRole("button", { name: /^Sync changes/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Sync changes" });
+  await expect(
+    dialog.getByRole("button", { name: "Commit and sync" }),
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await page.getByRole("button", { name: "Remove local copy" }).click();
+  const remove = page.getByRole("dialog", { name: "Remove local copy?" });
+  await expect(
+    remove.getByRole("button", { name: "Remove local copy" }),
+  ).toBeDisabled();
+  await remove.getByRole("button", { name: "Keep local copy" }).click();
+
+  release();
+  await expect(page.getByText("Synced 1 note to GitHub.")).toBeVisible();
+  expect(writePaths(writes)).toEqual(syncWrites);
+  expect(writes[0].body).toMatchObject({
+    tree: [{ path: "README.md", content: "# Auto synced\n" }],
+  });
+  await expect(source).toHaveValue(edited);
+  await expect(
+    page.getByRole("button", { name: "Changes 1", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+
+  await page.reload();
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(source).toHaveValue(edited);
+  await expect(
+    page.getByRole("button", { name: "Changes 1", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Changes 1", exact: true }).click();
+  await page.locator("summary").filter({ hasText: "README.md" }).click();
+  await expect(page.locator(".diff pre").first()).toHaveText("# Auto synced");
+});
+
+test("auto sync shows a failure once and retries after a local change", async ({
+  page,
+}) => {
+  const { requests, source } = await openAutoSyncRepository(page);
+  await page.route("**/git/ref/heads/main", (route) =>
+    route.fulfill({ json: { object: { sha: "someone-elses-commit" } } }),
+  );
+  await turnOnAutoSync(page);
+  requests.length = 0;
+  await page.clock.runFor("01:01");
+  const alert = page.getByRole("alert");
+  await expect(alert).toHaveCount(1);
+  await expect(alert).toContainText("The remote branch has changed.");
+  await page.getByRole("button", { name: "Dismiss error" }).click();
+  await expect(alert).toHaveCount(0);
+  const attempted = requests.length;
+  expect(attempted).toBeGreaterThan(0);
+
+  await page.clock.runFor("05:00");
+  await settle(page);
+  await expect(alert).toHaveCount(0);
+  expect(requests).toHaveLength(attempted);
+
+  await source.fill("# Try again\n");
+  await page.clock.runFor("01:01");
+  await expect(alert).toContainText("The remote branch has changed.");
+  expect(requests.length).toBeGreaterThan(attempted);
+  await expect(source).toHaveValue("# Try again\n");
+});
+
+test("remembers the auto sync setting after a reload", async ({ page }) => {
+  await page.clock.install();
+  await mockGitHub(page);
+  await addRepository(page);
+  await setAutoSync(page, async (dialog) => {
+    await dialog.getByRole("checkbox", { name: "Auto sync" }).check();
+    await dialog
+      .getByLabel("Interval")
+      .selectOption({ label: "Every 10 minutes" });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: /^Sync changes/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Sync changes" });
+  await expect(
+    dialog.getByRole("checkbox", { name: "Auto sync" }),
+  ).toBeChecked();
+  const interval = dialog.getByLabel("Interval");
+  await expect(interval).toBeEnabled();
+  await expect(interval.locator("option:checked")).toHaveText(
+    "Every 10 minutes",
+  );
+  expect(
+    await page.evaluate(() => [
+      localStorage.getItem("gitnote-auto-sync"),
+      localStorage.getItem("gitnote-auto-sync-interval"),
+    ]),
+  ).toEqual(["on", "10"]);
+});
+
+test("opens Sync changes with nothing to commit, online and offline", async ({
+  page,
+  context,
+}) => {
+  await page.clock.install();
+  await mockGitHub(page);
+  await addRepository(page);
+  await setRepositoryToken(page);
+  const sync = page.getByRole("button", { name: "Sync changes", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Sync changes" });
+  for (const offline of [false, true]) {
+    await context.setOffline(offline);
+    await expect(sync).toBeEnabled();
+    await sync.click();
+    await expect(dialog).toContainText(
+      "Everything is up to date. There is nothing to commit.",
+    );
+    await expect(dialog).not.toContainText("Create one commit");
+    await expect(
+      dialog.getByRole("button", { name: "Commit and sync" }),
+    ).toBeDisabled();
+    await expect(
+      dialog.getByRole("checkbox", { name: "Auto sync" }),
+    ).toBeEnabled();
+    await dialog.getByRole("button", { name: "Close dialog" }).click();
+    await expect(dialog).toHaveCount(0);
+  }
 });
 
 test("offers no account connection or repository discovery", async ({
@@ -1708,7 +2060,7 @@ test("isolates repository tokens and applies changes on the next operation", asy
   await dialog.getByRole("button", { name: "Close dialog" }).click();
 
   await context.setOffline(true);
-  await expect(sync).toBeDisabled();
+  await expect(sync).toBeEnabled();
   await settings.click();
   await tokenInput.fill("   ");
   await page.getByRole("button", { name: "Set token", exact: true }).click();
@@ -2910,7 +3262,7 @@ test("keeps private notes and pending edits offline with a saved repository toke
   await expect(advancedNote.getByLabel("Uncommitted changes")).toBeVisible();
   await expect(
     page.getByRole("button", { name: /^Sync changes/ }),
-  ).toBeDisabled();
+  ).toBeEnabled();
   expect(githubRequests).toEqual([]);
 });
 
@@ -3006,7 +3358,7 @@ test.describe("compact repository header", () => {
     await notes.tap();
     await expect(notes).toHaveAttribute("aria-pressed", "true");
     const sync = header.getByRole("button", { name: "Sync changes" });
-    await expect(sync).toBeDisabled();
+    await expect(sync).toBeEnabled();
 
     const download = page.waitForEvent("download");
     await header.getByRole("button", { name: "Export local notes" }).tap();
@@ -3030,7 +3382,7 @@ test.describe("compact repository header", () => {
     await page.keyboard.press("Escape");
 
     await context.setOffline(true);
-    await expect(sync).toBeDisabled();
+    await expect(sync).toBeEnabled();
     await header.getByRole("button", { name: "Repository settings" }).tap();
     await expect(page.getByRole("button", { name: "Set token" })).toBeVisible();
   });
@@ -3582,15 +3934,15 @@ for (const mode of ["Rich text", "Source"] as const) {
   }) => {
     await mockGitHub(page);
     await addRepository(page);
-    const sync = page.getByRole("button", { name: /Sync changes/ });
-    await expect(sync).toBeDisabled();
+    const parent = page.getByRole("button", { name: "Parent folder" });
+    await expect(parent).toBeDisabled();
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
-      await expect(sync).toHaveCSS("color-scheme", scheme);
-      await sync.hover();
-      await expect(sync.and(page.locator(":hover"))).toBeVisible();
-      await expect(sync).not.toHaveCSS("outline-style", "dashed");
-      await expectContrast(sync);
+      await expect(parent).toHaveCSS("color-scheme", scheme);
+      await parent.hover();
+      await expect(parent.and(page.locator(":hover"))).toBeVisible();
+      await expect(parent).not.toHaveCSS("outline-style", "dashed");
+      await expectContrast(parent);
     }
     const workspace = page.locator(".workspace.active");
     const note = page.getByRole("button", { name: /README.md/ });

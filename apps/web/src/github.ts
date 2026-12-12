@@ -17,6 +17,8 @@ const errorGuidance: Partial<Record<number, string>> = {
   422: "GitHub could not apply the request. Check the branch and repository rules.",
 };
 const segment = encodeURIComponent;
+export const validEmail = (email: string) =>
+  /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
 // Chunk the conversion so a large image cannot overflow the call stack.
 function base64(bytes: Uint8Array) {
@@ -190,11 +192,7 @@ export class GitHubClient {
       throw new Error(
         "Set a repository token in Repository settings before syncing.",
       );
-    if (
-      !message.trim() ||
-      !name.trim() ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
-    )
+    if (!message.trim() || !name.trim() || !validEmail(email))
       throw new Error("Enter a commit message, author name, and valid email.");
     const changed = changes(workspace);
     const images = pendingImages(workspace);
