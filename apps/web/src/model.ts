@@ -50,6 +50,31 @@ const byPath = (a: { path: string }, b: { path: string }) =>
 export const parentPath = (path: string) =>
   path.split("/").slice(0, -1).join("/");
 export const fileName = (path: string) => path.split("/").at(-1)!;
+
+export const noteMatchesQuery = (note: Note, query: string) =>
+  fileName(note.path).toLowerCase().includes(query.toLowerCase()) ||
+  note.content.toLowerCase().includes(query.toLowerCase());
+
+export function notePreview(note: Note, query: string): string {
+  const needle = query.toLowerCase();
+  const match = note.content.toLowerCase().indexOf(needle);
+  if (
+    !needle ||
+    fileName(note.path).toLowerCase().includes(needle) ||
+    match < 0
+  ) {
+    return (
+      note.content
+        .replace(/[#*_`>]/g, "")
+        .trim()
+        .slice(0, 60) || "A fresh page, ready for you."
+    );
+  }
+  const start = Math.max(0, match - 12);
+  const end = Math.min(note.content.length, match + 60);
+  const excerpt = note.content.slice(start, end).replace(/\s+/g, " ");
+  return `${start > 0 ? "…" : ""}${excerpt}${end < note.content.length ? "…" : ""}`;
+}
 export const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 export const visiblePath = (path: string) =>
   path.split("/").every((part) => !part.startsWith("."));

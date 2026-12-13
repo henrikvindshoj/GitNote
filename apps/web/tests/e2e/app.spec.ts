@@ -412,6 +412,56 @@ test("creates nested notes and folders, searches, and preserves advanced Markdow
   ).toBeDisabled();
 });
 
+test("searches note names and unsaved note text in the current folder", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  await page
+    .getByRole("button", { name: "New note", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Note path").fill("Shopping list");
+  await page.getByRole("button", { name: "Create note", exact: true }).click();
+  const editor = page.getByRole("textbox", { name: "Note content" });
+  await editor.click();
+  await page.keyboard.type("Buy bread and qa-unicorn-marker today.");
+  const search = page.getByLabel("Search this folder");
+  const shopping = page.locator(".file-row", { hasText: "Shopping list.md" });
+  const readme = page.locator(".file-row", { hasText: "README.md" });
+  const empty = page.getByText("No matching notes or folders.");
+
+  await search.fill("qa-unicorn-marker");
+  await expect(shopping).toBeVisible();
+  await expect(shopping.locator("small")).toContainText("qa-unicorn-marker");
+  await expect(readme).toHaveCount(0);
+  await search.fill("QA-UNICORN-MARKER");
+  await expect(shopping).toBeVisible();
+  await expect(shopping.locator("small")).toContainText("qa-unicorn-marker");
+  await expect(readme).toHaveCount(0);
+
+  await search.fill("start writing");
+  await expect(readme).toBeVisible();
+  await expect(readme.locator("small")).toContainText("Start writing here.");
+  await expect(shopping).toHaveCount(0);
+
+  await search.fill("READ");
+  await expect(readme).toBeVisible();
+  await expect(readme.locator("small")).toHaveText(/^A place for ideas/);
+  await search.fill("ping li");
+  await expect(shopping).toBeVisible();
+  await expect(readme).toHaveCount(0);
+
+  await search.fill("Advanced");
+  await expect(empty).toBeVisible();
+  await expect(page.locator(".file-row")).toHaveCount(0);
+  await search.fill("absent");
+  await expect(empty).toBeVisible();
+  await search.fill("");
+  await expect(shopping).toBeVisible();
+  await expect(readme).toBeVisible();
+});
+
 test("keeps Write after adding a divider to a blank note", async ({ page }) => {
   await mockGitHub(page);
   await addRepository(page);
