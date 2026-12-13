@@ -1,0 +1,51 @@
+name: Bug report
+description: Tell us about something in GitNote that isn't working
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Issues are public. Anyone can read what you write here.**
+
+        Please leave out access tokens (GitHub tokens or passwords), the content of private notes, and sensitive repository details such as private repository names or links.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Which platform were you using?
+      options:
+        - iPhone or iPad
+        - Android
+        - Web (in a browser)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Which version were you using?
+      description: For iPhone, iPad or Android, the GitNote app version if you know it. For the web app, your browser and its version.
+      placeholder: Safari 26 on macOS, or GitNote 1.0 on Android
+    validations:
+      required: false
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make the problem happen?
+      description: List what you did, step by step.
+      placeholder: |
+        1. Open a note
+        2. Tap ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: false
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+    validations:
+      required: true
