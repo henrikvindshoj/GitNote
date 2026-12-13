@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { GitHubClient } from "../src/github";
+import { GitHubClient, RemoteBranchChangedError } from "../src/github";
 import { storeRepositoryImage } from "../src/images";
 import {
   changes,
@@ -491,14 +491,19 @@ describe("GitHub integration", () => {
   });
   it("refuses to write if the remote has advanced", async () => {
     const fetch = transport([repository, { object: { sha: "other" } }]);
-    await expect(
-      new GitHubClient("token", fetch).sync(
-        workspace,
-        "Update",
-        "Writer",
-        "writer@example.com",
-      ),
-    ).rejects.toThrow("remote branch has changed");
+    const sync = new GitHubClient("token", fetch).sync(
+      workspace,
+      "Update",
+      "Writer",
+      "writer@example.com",
+    );
+    await expect(sync).rejects.toBeInstanceOf(RemoteBranchChangedError);
+    await expect(sync).rejects.toThrow(
+      /^The remote branch has changed\. Your edits are safe locally\. Use Update from GitHub .*sync again\.$/,
+    );
+    await expect(sync).rejects.not.toThrow(
+      /export|outside GitNote|fresh copy/i,
+    );
     expect(fetch).toHaveBeenCalledTimes(2);
   });
   it("does not mark edits clean when a racing update is rejected", async () => {
@@ -763,4 +768,137 @@ describe("GitHub integration", () => {
       expect(fetch).toHaveBeenCalledTimes(1);
     },
   );
+});
+
+describe("fetching an update", () => {
+  const markdown = (text: string) => ({
+    encoding: "base64",
+    content: Buffer.from(text).toString("base64"),
+  });
+  it("stops after the ref request when the branch has not moved", async () => {
+    const fetch = transport([repository, { object: { sha: "old" } }]);
+    const onResolved = vi.fn(async () => {});
+    expect(
+      await new GitHubClient("token", fetch).fetchUpdate(workspace, onResolved),
+    ).toBeNull();
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "https://api.github.com/repositories/1",
+      "https://api.github.com/repositories/1/git/ref/heads/notes%2Fmain",
+    ]);
+    expect(onResolved).toHaveBeenCalledExactlyOnceWith(repository);
+  });
+  it("reads the stored branch of the repository ID and returns the Markdown contents", async () => {
+    const entries = [
+      { path: "docs", type: "tree", mode: "040000", sha: "t1" },
+      { path: "docs/a.md", type: "blob", mode: "100644", sha: "b1", size: 3 },
+      { path: ".hidden/b.md", type: "blob", mode: "100644", sha: "b2" },
+      { path: "link.md", type: "blob", mode: "120000", sha: "b3" },
+      { path: "photo.png", type: "blob", mode: "100644", sha: "b4" },
+    ];
+    const fetch = transport([
+      { ...repository, full_name: "writer/renamed", default_branch: "main" },
+      { object: { sha: "new" } },
+      { tree: { sha: "newtree" } },
+      { truncated: false, tree: entries },
+      markdown("# Héllo 🌱\r\n"),
+    ]);
+    const result = await new GitHubClient("token", fetch).fetchUpdate(
+      workspace,
+    );
+    expect(result).toEqual({
+      head: "new",
+      tree: "newtree",
+      entries,
+      directories: ["docs"],
+      markdown: new Map([["docs/a.md", "# Héllo 🌱\r\n"]]),
+    });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "https://api.github.com/repositories/1",
+      "https://api.github.com/repositories/1/git/ref/heads/notes%2Fmain",
+      "https://api.github.com/repositories/1/git/commits/new",
+      "https://api.github.com/repositories/1/git/trees/newtree?recursive=1",
+      "https://api.github.com/repositories/1/git/blobs/b1",
+    ]);
+    for (const [, request] of fetch.mock.calls) {
+      expect(request?.method).toBe("GET");
+      expect(request?.redirect).toBe("error");
+      expect(request?.headers).toHaveProperty("Authorization", "Bearer token");
+    }
+  });
+  it("works without a token", async () => {
+    const fetch = transport([repository, { object: { sha: "old" } }]);
+    expect(await new GitHubClient("", fetch).fetchUpdate(workspace)).toBeNull();
+    for (const [, request] of fetch.mock.calls)
+      expect(request?.headers).not.toHaveProperty("Authorization");
+  });
+  it("refuses a different repository ID before reading the branch", async () => {
+    const fetch = transport([{ ...repository, id: 2 }]);
+    const onResolved = vi.fn(async () => {});
+    await expect(
+      new GitHubClient("token", fetch).fetchUpdate(workspace, onResolved),
+    ).rejects.toThrow("GitHub returned a different repository than expected");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(onResolved).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["a truncated tree", { truncated: true, tree: [] }, "too large"],
+    [
+      "more than 1,000 notes",
+      {
+        truncated: false,
+        tree: Array.from({ length: 1001 }, (_, i) => ({
+          path: `n${i}.md`,
+          type: "blob",
+          mode: "100644",
+          sha: `b${i}`,
+        })),
+      },
+      "up to 1,000 notes and 20 MB",
+    ],
+    [
+      "more than 20 MB of Markdown",
+      {
+        truncated: false,
+        tree: [
+          {
+            path: "big.md",
+            type: "blob",
+            mode: "100644",
+            sha: "b1",
+            size: 20_000_001,
+          },
+        ],
+      },
+      "up to 1,000 notes and 20 MB",
+    ],
+  ])("refuses %s like the first download", async (_, tree, message) => {
+    const fetch = transport([
+      repository,
+      { object: { sha: "new" } },
+      { tree: { sha: "newtree" } },
+      tree,
+    ]);
+    await expect(
+      new GitHubClient("", fetch).fetchUpdate(workspace),
+    ).rejects.toThrow(message);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+  it("refuses Markdown that is not valid UTF-8", async () => {
+    const fetch = transport([
+      repository,
+      { object: { sha: "new" } },
+      { tree: { sha: "newtree" } },
+      {
+        truncated: false,
+        tree: [{ path: "a.md", type: "blob", mode: "100644", sha: "b1" }],
+      },
+      {
+        encoding: "base64",
+        content: Buffer.from([0xff, 0xfe]).toString("base64"),
+      },
+    ]);
+    await expect(
+      new GitHubClient("", fetch).fetchUpdate(workspace),
+    ).rejects.toThrow();
+  });
 });
