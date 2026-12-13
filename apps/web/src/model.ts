@@ -255,10 +255,14 @@ function hasComplexImage(markdown: string): boolean {
   return false;
 }
 
+// Front matter needs a closing delimiter line, so a note that merely starts with a horizontal rule stays in Write.
+const frontMatter =
+  /^\ufeff?(?:---[ \t]*\r?\n(?:[^\n]*\n)*?(?:---|\.\.\.)|\+\+\+[ \t]*\r?\n(?:[^\n]*\n)*?\+\+\+)[ \t]*\r?(?:\n|$)/;
+
 // These constructs are intentionally source-only so a rich-text round trip cannot silently discard them.
 export function requiresSource(markdown: string): boolean {
   return (
-    /^\ufeff?(---|\+\+\+)\s*\r?\n/.test(markdown) ||
+    frontMatter.test(markdown) ||
     hasComplexImage(markdown) ||
     /<\/?[a-zA-Z!][^>]*>|^\s*\[[^\]]+\]:|^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[[ xX]\]|^\s*\|?.*\|.*\r?\n\s*\|?\s*:?-+/m.test(
       markdown,
