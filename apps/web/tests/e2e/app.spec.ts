@@ -406,6 +406,31 @@ test("creates nested notes and folders, searches, and preserves advanced Markdow
   ).toBeDisabled();
 });
 
+test("keeps Write after adding a divider to a blank note", async ({ page }) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  await page
+    .getByRole("button", { name: "New note", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Note path").fill("divider");
+  await page.getByRole("button", { name: "Create note", exact: true }).click();
+  const editor = page.getByRole("textbox", { name: "Note content" });
+  await editor.click();
+  await page.getByRole("button", { name: "Divider", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Write", exact: true }),
+  ).toBeEnabled();
+  await expect(editor).toBeVisible();
+  await expect(editor.locator("hr")).toHaveCount(1);
+  await expect(page.getByLabel("Markdown source")).toHaveCount(0);
+  await expect(page.getByText("This note uses advanced Markdown")).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(page.getByLabel("Markdown source")).toHaveValue(/^---/);
+});
+
 test("deletes, restores and syncs note deletions", async ({ page }) => {
   const writes = await mockGitHub(page);
   await addRepository(page);
