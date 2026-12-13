@@ -5,6 +5,7 @@ import {
   applySyncResult,
   changes,
   deleteNote,
+  discardNote,
   isEmptyDirectory,
   moveNote,
   noteMatchesQuery,
@@ -248,6 +249,49 @@ describe("note deletion", () => {
     expect("deletions" in fixture).toBe(false);
     expect(pendingDeletions(fixture)).toEqual([]);
     expect(addPath(fixture, "new", false).deletions).toBeUndefined();
+  });
+});
+describe("discarding an edit", () => {
+  const synced: Workspace = {
+    ...fixture,
+    notes: [
+      { path: "README.md", content: "# Hello\n", base: "# Hello\n" },
+      { path: "ideas/a.md", content: "Edited", base: "A" },
+      { path: "ideas/b.md", content: "Changed", base: "B" },
+      { path: "ideas/new.md", content: "Draft", base: null },
+    ],
+    directories: ["ideas"],
+    images: [image],
+    deletions: [{ path: "old.md", base: "Old" }],
+  };
+  it("sets a modified synced note back to its synced content", () => {
+    const next = discardNote(synced, "ideas/a.md");
+    expect(next.notes).toEqual([
+      { path: "README.md", content: "# Hello\n", base: "# Hello\n" },
+      { path: "ideas/a.md", content: "A", base: "A" },
+      { path: "ideas/b.md", content: "Changed", base: "B" },
+      { path: "ideas/new.md", content: "Draft", base: null },
+    ]);
+    expect(changes(next).map((n) => n.path)).toEqual([
+      "ideas/b.md",
+      "ideas/new.md",
+    ]);
+  });
+  it("leaves images, deletions and the input unchanged", () => {
+    const next = discardNote(synced, "ideas/a.md");
+    expect(next.images).toBe(synced.images);
+    expect(next.deletions).toBe(synced.deletions);
+    expect(next.directories).toBe(synced.directories);
+    expect(next.entries).toBe(synced.entries);
+    expect(synced.notes[1]).toEqual({
+      path: "ideas/a.md",
+      content: "Edited",
+      base: "A",
+    });
+  });
+  it("rejects unknown paths and never-synced notes", () => {
+    expect(() => discardNote(synced, "missing.md")).toThrow("does not exist");
+    expect(() => discardNote(synced, "ideas/new.md")).toThrow("never synced");
   });
 });
 describe("empty folder deletion", () => {

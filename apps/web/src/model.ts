@@ -289,6 +289,18 @@ export function restoreNote(workspace: Workspace, path: string): Workspace {
   };
 }
 
+export function discardNote(workspace: Workspace, path: string): Workspace {
+  const note = workspace.notes.find((n) => n.path === path);
+  if (!note) throw new Error("That note does not exist.");
+  if (note.base === null) throw new Error("That note was never synced.");
+  return {
+    ...workspace,
+    notes: workspace.notes.map((n) =>
+      n === note ? { ...n, content: note.base! } : n,
+    ),
+  };
+}
+
 export function isEmptyDirectory(workspace: Workspace, path: string): boolean {
   const prefix = `${path}/`;
   return ![

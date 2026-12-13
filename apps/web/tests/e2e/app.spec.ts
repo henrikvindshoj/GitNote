@@ -1159,6 +1159,151 @@ test("pastes copied text normally when the clipboard also carries an image", asy
   );
 });
 
+test("discards an unsynced edit from Changes", async ({ page }) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  const original = "# A place for ideas\n\nStart writing here.\n";
+  const readme = page.getByRole("button", { name: /README.md/ });
+  const source = page.getByLabel("Markdown source");
+  const editor = page.getByRole("textbox", { name: "Note content" });
+  const changesTab = page.getByRole("button", { name: /^Changes/ });
+  const syncCount = page.locator(".sync-button .button-count");
+  const badge = page.locator(".workspace .badge");
+  const dialog = page.getByRole("dialog", { name: "Discard changes?" });
+
+  await readme.click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await source.fill("# Edited\n");
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+  await expect(changesTab).toHaveText("Changes 1");
+  await changesTab.click();
+  const change = page.locator("details", { hasText: "README.md" });
+  await expect(change.locator(".change-kind")).toHaveText("M");
+  await change.locator("summary").click();
+  const discard = change.getByRole("button", {
+    name: "Discard changes to README.md",
+  });
+  await expect(discard).toHaveText("Discard");
+
+  await discard.click();
+  await expect(dialog.locator("strong")).toHaveText("README.md");
+  await expect(dialog).toContainText("last synced version");
+  await expect(dialog).toContainText("cannot be undone");
+  await expect(dialog.locator(".dialog-actions button")).toHaveText([
+    "Keep edits",
+    "Discard changes",
+  ]);
+  await dialog.getByRole("button", { name: "Keep edits" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(change.locator(".diff > div").last()).toContainText("# Edited");
+  await expect(changesTab).toHaveText("Changes 1");
+  await expect(syncCount).toHaveText("1");
+  await expect(badge).toHaveText("1");
+
+  await discard.click();
+  await dialog.getByRole("button", { name: "Discard changes" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(change).toHaveCount(0);
+  await expect(page.getByText("No local changes.")).toBeVisible();
+  await expect(changesTab).toHaveText("Changes 0");
+  await expect(syncCount).toHaveCount(0);
+  await expect(badge).toHaveCount(0);
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+
+  await page.getByRole("button", { name: /^Notes \d/ }).click();
+  await expect(readme.getByLabel("Uncommitted changes")).toHaveCount(0);
+  await readme.click();
+  await page.getByRole("button", { name: "Write", exact: true }).click();
+  await expect(editor).toContainText("A place for ideas");
+  await expect(editor).not.toContainText("Edited");
+  await expect(page.getByText("No uncommitted changes")).toBeVisible();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(source).toHaveValue(original);
+  await expect(changesTab).toHaveText("Changes 0");
+
+  await page.reload();
+  await expect(changesTab).toHaveText("Changes 0");
+  await readme.click();
+  await page.getByRole("button", { name: "Write", exact: true }).click();
+  await expect(editor).toContainText("A place for ideas");
+  await expect(page.getByText("No uncommitted changes")).toBeVisible();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(source).toHaveValue(original);
+
+  await page
+    .getByRole("button", { name: "New note", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Note path").fill("draft");
+  await page.getByRole("button", { name: "Create note", exact: true }).click();
+  await changesTab.click();
+  const added = page.locator("details", { hasText: "draft.md" });
+  await expect(added.locator(".change-kind")).toHaveText("A");
+  await added.locator("summary").click();
+  await expect(added.locator(".diff")).toBeVisible();
+  await expect(added.getByRole("button")).toHaveCount(0);
+});
+
+test("keeps pasted images when discarding and disables Discard while syncing", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  const source = page.getByLabel("Markdown source");
+  const changesTab = page.getByRole("button", { name: /^Changes/ });
+  const dialog = page.getByRole("dialog", { name: "Discard changes?" });
+  const change = page.locator("details", { hasText: "README.md" });
+
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await source.evaluate((element: HTMLTextAreaElement) => element.focus());
+  await pasteFile(source, png);
+  await expect(source).toHaveValue(/!\[\]\(images\//);
+  await expect(changesTab).toHaveText("Changes 2");
+  await changesTab.click();
+  await change.locator("summary").click();
+  await change.getByRole("button", { name: /^Discard changes to/ }).click();
+  await dialog.getByRole("button", { name: "Discard changes" }).click();
+  await expect(change).toHaveCount(0);
+  await expect(changesTab).toHaveText("Changes 1");
+  await expect(page.locator("details")).toHaveCount(1);
+  await expect(page.locator("details summary")).toContainText(
+    /images\/.*\.png/,
+  );
+  await expect(page.locator("details .change-kind")).toHaveText("A");
+
+  await page.getByRole("button", { name: /^Notes \d/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await source.fill("# Edited\n");
+  await expect(changesTab).toHaveText("Changes 2");
+  await changesTab.click();
+  await change.locator("summary").click();
+  const discard = change.getByRole("button", {
+    name: "Discard changes to README.md",
+  });
+  await expect(discard).toBeEnabled();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/git/commits", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.fallback();
+  });
+  await setRepositoryToken(page);
+  await page.getByRole("button", { name: /^Sync changes/ }).click();
+  await fillAuthor(page);
+  const commit = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" && request.url().endsWith("/git/commits"),
+  );
+  await page.getByRole("button", { name: "Commit and sync" }).click();
+  await commit;
+  await expect(discard).toBeDisabled();
+  release();
+  await expect(page.getByText("Synced 1 note and 1 image")).toBeVisible();
+});
+
 test("shows a placeholder for an image that is not stored and keeps its reference", async ({
   page,
 }) => {
