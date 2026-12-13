@@ -788,7 +788,9 @@ test("renames and moves a note and syncs the move", async ({ page }) => {
   const moveButton = page.getByRole("button", { name: "Rename or move" });
   const dialog = page.getByRole("dialog", { name: "Rename or move note" });
   const pathField = dialog.getByLabel("Note path");
-  const linksLine = dialog.getByText("Links are not updated.");
+  const linksLine = dialog.getByText(
+    "Links from other notes to this note are not updated and may stop working.",
+  );
   const heading = page.locator(".editor-heading");
   const content = page.getByRole("textbox", { name: "Note content" });
   const changesTab = page.getByRole("button", { name: /^Changes/ });
@@ -1462,10 +1464,11 @@ async function seedNotes(
   page: Page,
   notes: { path: string; content: string }[],
   directories: string[] = [],
+  images: string[] = [],
 ) {
   await page.goto("/");
   await page.evaluate(
-    async ({ notes, directories }) => {
+    async ({ notes, directories, images, png }) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
         const request = indexedDB.open("gitnote-web", 1);
         request.onupgradeneeded = () =>
@@ -1484,6 +1487,12 @@ async function seedNotes(
           entries: [],
           notes: notes.map((note) => ({ ...note, base: note.content })),
           directories,
+          images: images.map((path) => ({
+            path,
+            type: "image/png",
+            bytes: new Uint8Array(png),
+            synced: true,
+          })),
           updatedAt: new Date().toISOString(),
         });
         tx.oncomplete = () => resolve();
@@ -1491,7 +1500,7 @@ async function seedNotes(
       });
       db.close();
     },
-    { notes, directories },
+    { notes, directories, images, png },
   );
   await page.reload();
 }
@@ -1517,6 +1526,66 @@ async function openSibling(page: Page, content: string, more = "") {
   ).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".editor-heading .muted")).toHaveText(sibling);
 }
+
+test("moving a note to another folder keeps its own links and images working", async ({
+  page,
+}) => {
+  await seedNotes(
+    page,
+    [
+      {
+        path: sibling,
+        content: `[Résumé](${resumeHref})\n\n![Photo|120](images/photo.png)\n`,
+      },
+      { path: resume, content: "The destination\n" },
+    ],
+    ["nested", "nested/images"],
+    ["nested/images/photo.png"],
+  );
+  const heading = page.locator(".editor-heading .muted");
+  const dialog = page.getByRole("dialog", { name: "Rename or move note" });
+  const source = page.getByLabel("Markdown source");
+  const photo = page.getByRole("img", { name: "Photo", exact: true });
+  const moved = `[Résumé](nested/${resumeHref})\n\n![Photo|120](nested/images/photo.png)\n`;
+  await page.getByRole("button", { name: /^nested/ }).click();
+  await page.getByRole("button", { name: /Sibling note\.md/ }).click();
+  await expect(photo).toHaveJSProperty("naturalWidth", 1);
+  await page.getByRole("button", { name: "Rename or move" }).click();
+  await dialog.getByLabel("Note path").fill("Sibling note.md");
+  await expect(
+    dialog.getByText(
+      "Links from other notes to this note are not updated and may stop working.",
+    ),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Move note" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(heading).toHaveText("Sibling note.md");
+  await expect(page.getByRole("button", { name: /^Changes/ })).toHaveText(
+    "Changes 2",
+  );
+
+  for (const reload of [false, true]) {
+    if (reload) {
+      await page.reload();
+      await page.getByRole("button", { name: /^Sibling note\.md/ }).click();
+      await expect(heading).toHaveText("Sibling note.md");
+    }
+    await expect(
+      page.getByRole("button", { name: "Write", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(photo).toHaveAttribute("width", "120");
+    await expect(photo).toHaveJSProperty("naturalWidth", 1);
+    await expect(page.locator(".tiptap .image-placeholder")).toHaveCount(0);
+    await page.getByRole("button", { name: "Source", exact: true }).click();
+    await expect(source).toHaveValue(moved);
+    await page.getByRole("button", { name: "Write", exact: true }).click();
+  }
+
+  await page.locator(".tiptap a").click();
+  await page.getByRole("button", { name: "Open linked note" }).click();
+  await expect(heading).toHaveText(resume);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
 
 test.describe("relative note links", () => {
   test("opens a sibling note from a rendered relative link without navigating", async ({
