@@ -36,12 +36,14 @@ import {
   changes,
   deleteNote,
   fileName,
+  moveNote,
   noteMatchesQuery,
   notePreview,
   parentPath,
   pendingDeletions,
   repositoryAddress,
   restoreNote,
+  safePath,
   type Repository,
   type RepositoryFullName,
   type Workspace,
@@ -73,6 +75,7 @@ type Modal =
   | "sync"
   | "remove"
   | "delete"
+  | "move"
   | null;
 const sidebarVisibilityKey = "gitnote-sidebar-visibility";
 const authorNameKey = "gitnote-author-name";
@@ -222,6 +225,7 @@ export default function App() {
   const [repositoryTokenError, setRepositoryTokenError] = useState(false);
   const repositoryAddressInput = useRef<HTMLInputElement>(null);
   const dialogError = useRef<HTMLDivElement>(null);
+  const movePathInput = useRef<HTMLInputElement>(null);
   const [address, setAddress] = useState("");
   const [addRepositories, setAddRepositories] = useState(
     () => new Map<string, { name: string; ids: number[] }>(),
@@ -256,6 +260,10 @@ export default function App() {
     const body = dialogError.current?.closest(".dialog-body");
     if (error && body) body.scrollTop = 0;
   }, [modal, error]);
+  // autoFocus runs before the dialog opens, so focus the path once it is shown.
+  useEffect(() => {
+    if (modal === "move") movePathInput.current?.focus();
+  }, [modal]);
   useEffect(() => {
     let active = true;
     let release: (() => void) | undefined;
@@ -710,6 +718,22 @@ export default function App() {
       setError((cause as Error).message);
     }
   }
+  function moveOpenNote(event: FormEvent) {
+    event.preventDefault();
+    if (!workspace || !note) return;
+    try {
+      const next = moveNote(
+        latestWorkspaces.current.find((w) => w.id === workspace.id)!,
+        note.path,
+        newPath,
+      );
+      updateWorkspace(next);
+      setNotePath(safePath(newPath, true));
+      setModal(null);
+    } catch (cause) {
+      setError((cause as Error).message);
+    }
+  }
   const localFiles =
     workspace?.notes.filter(
       (n) => parentPath(n.path) === directory && noteMatchesQuery(n, query),
@@ -1119,6 +1143,10 @@ export default function App() {
                         loadImage={(path) =>
                           loadRepositoryImage(workspace.id, path)
                         }
+                        onMove={() => {
+                          openModal("move");
+                          setNewPath(note.path);
+                        }}
                         onDelete={() => openModal("delete")}
                         onOpenLink={(path) => {
                           if (
@@ -1295,6 +1323,7 @@ export default function App() {
               sync: "Sync changes",
               remove: "Remove local copy?",
               delete: "Delete note?",
+              move: "Rename or move note",
             }[modal]
           }
           busy={!!busy}
@@ -1475,6 +1504,34 @@ export default function App() {
                   disabled={disabled || !newPath.trim()}
                 >
                   Create {modal === "note" ? "note" : "folder"}
+                </button>
+              </div>
+            </form>
+          )}
+          {modal === "move" && workspace && note && (
+            <form onSubmit={moveOpenNote}>
+              <label>
+                Note path
+                <input
+                  ref={movePathInput}
+                  required
+                  value={newPath}
+                  onChange={(e) => setNewPath(e.target.value)}
+                />
+              </label>
+              <p className="muted">A missing extension becomes .md.</p>
+              {parentPath(newPath.trim()) !== parentPath(note.path) && (
+                <p className="alert">
+                  Links are not updated. Images pasted into this note and links
+                  from other notes may stop working.
+                </p>
+              )}
+              <div className="dialog-actions">
+                <button
+                  className="primary"
+                  disabled={disabled || !newPath.trim()}
+                >
+                  Move note
                 </button>
               </div>
             </form>

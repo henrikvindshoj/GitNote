@@ -228,6 +228,50 @@ export function deleteNote(workspace: Workspace, path: string): Workspace {
   };
 }
 
+// A move of a synced note is staged as a deletion of the old path plus a note at the new path, so sync commits both in one tree.
+export function moveNote(
+  workspace: Workspace,
+  from: string,
+  input: string,
+): Workspace {
+  const note = workspace.notes.find((n) => n.path === from);
+  if (!note) throw new Error("That note does not exist.");
+  const path = safePath(input, true);
+  if (path === from) throw new Error("The note is already at that path.");
+  // A file waiting to be deleted is no conflict: the moved note becomes an edit of it.
+  const deleted = pendingDeletions(workspace).find((d) => d.path === path);
+  const files = new Set([
+    ...workspace.entries.filter((e) => e.type !== "tree").map((e) => e.path),
+    ...workspace.notes.map((n) => n.path),
+    ...(workspace.images ?? []).map((i) => i.path),
+  ]);
+  const folders = new Set([
+    ...workspace.entries.filter((e) => e.type === "tree").map((e) => e.path),
+    ...workspace.directories,
+  ]);
+  if (!deleted && (files.has(path) || folders.has(path)))
+    throw new Error("That path already exists.");
+  const parents = path
+    .split("/")
+    .slice(0, -1)
+    .map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+  if (parents.some((p) => files.has(p)))
+    throw new Error("A parent path is already a file.");
+  const deletions = [
+    ...pendingDeletions(workspace).filter((d) => d !== deleted),
+    ...(note.base !== null ? [{ path: from, base: note.base }] : []),
+  ];
+  return {
+    ...workspace,
+    directories: [...new Set([...workspace.directories, ...parents])].sort(),
+    notes: [
+      ...workspace.notes.filter((n) => n !== note),
+      { path, content: note.content, base: deleted?.base ?? null },
+    ].sort(byPath),
+    ...((workspace.deletions || deletions.length > 0) && { deletions }),
+  };
+}
+
 export function restoreNote(workspace: Workspace, path: string): Workspace {
   const deleted = pendingDeletions(workspace).find((d) => d.path === path);
   if (!deleted) throw new Error("That deletion is not pending.");
@@ -309,12 +353,20 @@ function hasComplexImage(markdown: string): boolean {
 const frontMatter =
   /^\ufeff?(?:---[ \t]*\r?\n(?:[^\n]*\n)*?(?:---|\.\.\.)|\+\+\+[ \t]*\r?\n(?:[^\n]*\n)*?\+\+\+)[ \t]*\r?(?:\n|$)/;
 
+// Write escapes or encodes these characters in link text, so an autolink holding one would not round-trip unchanged.
+const autolinkUrl =
+  /[hH][tT][tT][pP][sS]?:\/\/(?:(?![<>\\`*_[\]~&])[\x21-\x7e])+/.source;
+export const writeAutolinkUrl = new RegExp(`^${autolinkUrl}$`);
+// An http(s) autolink like <https://example.com> is a link, not HTML.
+const htmlTag = new RegExp(`<(?!${autolinkUrl}>)\\/?[a-zA-Z!][^>]*>`);
+
 // These constructs are intentionally source-only so a rich-text round trip cannot silently discard them.
 export function requiresSource(markdown: string): boolean {
   return (
     frontMatter.test(markdown) ||
     hasComplexImage(markdown) ||
-    /<\/?[a-zA-Z!][^>]*>|^\s*\[[^\]]+\]:|^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[[ xX]\]|^\s*\|?.*\|.*\r?\n\s*\|?\s*:?-+/m.test(
+    htmlTag.test(markdown) ||
+    /^\s*\[[^\]]+\]:|^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[[ xX]\]|^\s*\|?.*\|.*\r?\n\s*\|?\s*:?-+/m.test(
       markdown,
     )
   );

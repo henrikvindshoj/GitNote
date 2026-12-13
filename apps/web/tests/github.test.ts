@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { GitHubClient } from "../src/github";
 import { storeRepositoryImage } from "../src/images";
-import { repositoryAddress, type Workspace } from "../src/model";
+import {
+  changes,
+  moveNote,
+  pendingDeletions,
+  repositoryAddress,
+  type Workspace,
+} from "../src/model";
 const workspace: Workspace = {
   id: "1",
   fullName: "writer/notes",
@@ -265,6 +271,53 @@ describe("GitHub integration", () => {
       { path: "hello.md", content: "# Changed 🌱", base: "# Changed 🌱" },
     ]);
     expect(deleting.deletions).toHaveLength(2);
+  });
+  it("commits a moved note and its old path in one tree", async () => {
+    const synced: Workspace = {
+      ...workspace,
+      entries: [
+        { path: "hello.md", mode: "100644", type: "blob", sha: "blob1" },
+      ],
+    };
+    const moved = moveNote(synced, "hello.md", "archive/hello");
+    const fetch = transport([
+      repository,
+      { object: { sha: "old" } },
+      { sha: "newtree" },
+      { sha: "newcommit" },
+      {},
+    ]);
+    const result = await new GitHubClient("token", fetch).sync(
+      moved,
+      "Move",
+      "Writer",
+      "writer@example.com",
+    );
+    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(String(fetch.mock.calls[2][0])).toContain("/git/trees");
+    expect(JSON.parse(fetch.mock.calls[2][1]!.body as string)).toEqual({
+      base_tree: "base",
+      tree: [
+        {
+          path: "archive/hello.md",
+          mode: "100644",
+          type: "blob",
+          content: "# Changed 🌱",
+        },
+        { path: "hello.md", mode: "100644", type: "blob", sha: null },
+      ],
+    });
+    expect(String(fetch.mock.calls[3][0])).toContain("/git/commits");
+    expect(String(fetch.mock.calls[4][0])).toContain("/git/refs/");
+    expect(changes(result)).toEqual([]);
+    expect(pendingDeletions(result)).toEqual([]);
+    expect(result.notes).toEqual([
+      {
+        path: "archive/hello.md",
+        content: "# Changed 🌱",
+        base: "# Changed 🌱",
+      },
+    ]);
   });
   it("syncs a deletion without other changes", async () => {
     const deleting: Workspace = {
