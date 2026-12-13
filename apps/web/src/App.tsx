@@ -33,6 +33,7 @@ import {
   addPath,
   AmbiguousRepositoryAddressError,
   applySyncResult,
+  applyUpdate,
   changes,
   deleteNote,
   discardNote,
@@ -47,11 +48,21 @@ import {
   repositoryAddress,
   restoreNote,
   safePath,
+  updateConflicts,
+  updatedNoteCount,
+  type RemoteSnapshot,
   type Repository,
   type RepositoryFullName,
+  type UpdateChoice,
+  type UpdateConflict,
   type Workspace,
 } from "./model";
-import { GitHubClient, GitHubRequestError, validEmail } from "./github";
+import {
+  GitHubClient,
+  GitHubRequestError,
+  RemoteBranchChangedError,
+  validEmail,
+} from "./github";
 import {
   addImage,
   describeImage,
@@ -80,6 +91,7 @@ type Modal =
   | "delete"
   | "discard"
   | "move"
+  | "update"
   | null;
 const sidebarVisibilityKey = "gitnote-sidebar-visibility";
 const authorNameKey = "gitnote-author-name";
@@ -114,6 +126,24 @@ function syncedNotice(sent: Workspace, head: string) {
   const notes = changes(sent).length + pendingDeletions(sent).length;
   const images = pendingImages(sent).length;
   return `Synced ${notes} ${notes === 1 ? "note" : "notes"}${images ? ` and ${images} ${images === 1 ? "image" : "images"}` : ""} to GitHub. Commit ${head.slice(0, 8)}.`;
+}
+function updatedNotice(before: Workspace, after: Workspace) {
+  const notes = updatedNoteCount(before, after);
+  const kept = pendingCount(after);
+  return `Updated ${notes} ${notes === 1 ? "note" : "notes"} from GitHub and kept ${kept} local ${kept === 1 ? "change" : "changes"}. Commit ${after.head.slice(0, 8)}.`;
+}
+// The update conflict view uses the Changes pane's before/after layout, with GitHub's version first.
+function conflictVersions(conflict: UpdateConflict) {
+  switch (conflict.kind) {
+    case "edited":
+      return [conflict.remote, conflict.local];
+    case "deletedOnGitHub":
+      return ["(Deleted)", conflict.local];
+    case "deletedLocally":
+      return [conflict.remote, "(Deleted)"];
+    case "image":
+      return ["File on GitHub", describeImage(conflict.image)];
+  }
 }
 
 function BranchName({ name }: { name: string }) {
@@ -223,6 +253,15 @@ export default function App() {
   const sidebarId = useId();
   const [modal, setModal] = useState<Modal>(null);
   const [discardPath, setDiscardPath] = useState("");
+  // A fetched update waiting for conflict choices; nothing is applied until every conflict has one.
+  const [update, setUpdate] = useState<{
+    source: Workspace;
+    remote: RemoteSnapshot;
+    conflicts: UpdateConflict[];
+  }>();
+  const [updateChoices, setUpdateChoices] = useState(
+    () => new Map<string, UpdateChoice>(),
+  );
   const [repositoryTokens, setRepositoryTokens] = useState(
     () => new Map<string, string>(),
   );
@@ -366,6 +405,7 @@ export default function App() {
     (workspace && repositoryTokens.get(workspace.id)) ?? "";
   const errorMessage = error instanceof Error ? error.message : error;
   const disabled = !!busy || !loaded || !hasLock;
+  const updateDisabled = disabled || autoSyncing || !online;
   // Rebuilt on every render so a timer tick checks the current state.
   const autoSyncTarget = useRef<() => AutoSyncTarget | undefined>(undefined);
   autoSyncTarget.current = () => {
@@ -645,6 +685,59 @@ export default function App() {
       setBusy("");
     }
   }
+  function startUpdate() {
+    if (!workspace || updateDisabled) return;
+    const id = workspace.id;
+    openModal("update");
+    setUpdate(undefined);
+    setUpdateChoices(new Map());
+    void run("Checking GitHub for updates…", async () => {
+      await writes.current;
+      if (unsaved.current)
+        throw new Error(
+          "Save or export your local edits before updating from GitHub.",
+        );
+      const remote = await new GitHubClient(
+        repositoryTokens.get(id) ?? "",
+      ).fetchUpdate(
+        latestWorkspaces.current.find((w) => w.id === id)!,
+        async (repository) => {
+          await persistVerifiedRepository(repository);
+        },
+      );
+      if (!remote) {
+        setModal(null);
+        setNotice("Already up to date with GitHub. Nothing changed.");
+        return;
+      }
+      const source = latestWorkspaces.current.find((w) => w.id === id)!;
+      const conflicts = updateConflicts(source, remote);
+      if (conflicts.length) setUpdate({ source, remote, conflicts });
+      else await saveUpdate(source, remote, new Map());
+    });
+  }
+  // Applies to the newest copy; if it changed since the plan, a new unresolved conflict keeps the dialog open.
+  async function saveUpdate(
+    source: Workspace,
+    remote: RemoteSnapshot,
+    choices: ReadonlyMap<string, UpdateChoice>,
+  ) {
+    const current = latestWorkspaces.current.find((w) => w.id === source.id)!;
+    if (current !== source) {
+      const conflicts = updateConflicts(current, remote);
+      if (conflicts.some((c) => !choices.has(c.path))) {
+        setUpdate({ source: current, remote, conflicts });
+        return;
+      }
+    }
+    const next = applyUpdate(current, remote, choices);
+    updateWorkspace(next);
+    await writes.current;
+    if (unsaved.current) return;
+    setModal(null);
+    setUpdate(undefined);
+    setNotice(updatedNotice(current, next));
+  }
   function clearAddDraft() {
     setAddress("");
     setAddRepositories(new Map());
@@ -679,6 +772,7 @@ export default function App() {
     dialog?.close();
     if (modal === "add") clearAddDraft();
     setModal(null);
+    setUpdate(undefined);
     setError("");
   }
   async function addRepository() {
@@ -950,6 +1044,15 @@ export default function App() {
         {!modal && errorMessage && (
           <div className="alert error" role="alert">
             {errorMessage}
+            {error instanceof RemoteBranchChangedError && workspace && (
+              <button
+                className="text-button"
+                disabled={updateDisabled}
+                onClick={startUpdate}
+              >
+                Update from GitHub
+              </button>
+            )}
             <button aria-label="Dismiss error" onClick={() => setError("")}>
               <X size={16} />
             </button>
@@ -1347,9 +1450,10 @@ export default function App() {
                 <p className="changes-note">
                   Sync commits all changed{" "}
                   {pending.length ? "notes and images" : "notes"}. It does not
-                  pull or merge remote changes. Auto sync, when turned on in
-                  Sync changes, does the same while GitNote is open. Empty
-                  folders stay local until they contain a committed note.
+                  pull remote changes: use Update from GitHub in Sync changes to
+                  get newer commits. Auto sync, when turned on in Sync changes,
+                  commits the same way while GitNote is open. Empty folders stay
+                  local until they contain a committed note.
                 </p>
               </section>
             )}
@@ -1388,6 +1492,7 @@ export default function App() {
               delete: "Delete note?",
               discard: "Discard changes?",
               move: "Rename or move note",
+              update: "Update from GitHub",
             }[modal]
           }
           busy={!!busy}
@@ -1397,7 +1502,11 @@ export default function App() {
           {errorMessage && (
             <div
               className="alert error"
-              ref={modal === "add" || modal === "sync" ? dialogError : null}
+              ref={
+                modal === "add" || modal === "sync" || modal === "update"
+                  ? dialogError
+                  : null
+              }
             >
               <span role="alert">{errorMessage}</span>
               {modal === "sync" &&
@@ -1409,6 +1518,17 @@ export default function App() {
                     onClick={() => openModal("repository")}
                   >
                     Repository settings
+                  </button>
+                )}
+              {modal === "sync" &&
+                error instanceof RemoteBranchChangedError && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={updateDisabled}
+                    onClick={startUpdate}
+                  >
+                    Update from GitHub
                   </button>
                 )}
             </div>
@@ -1747,7 +1867,16 @@ export default function App() {
                 “Update notes” and the author above. It never overwrites remote
                 changes.
               </p>
-              <div className="dialog-actions">
+              <div className="dialog-actions sync-actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={updateDisabled}
+                  aria-describedby={online ? undefined : "sync-offline-notice"}
+                  onClick={startUpdate}
+                >
+                  Update from GitHub
+                </button>
                 <button
                   className="primary"
                   disabled={
@@ -1761,6 +1890,97 @@ export default function App() {
                 >
                   <RefreshCw size={16} />
                   Commit and sync
+                </button>
+              </div>
+            </form>
+          )}
+          {modal === "update" && workspace && !update && (
+            <p>
+              GitNote fetches the newest commit on{" "}
+              <strong>{workspace.branch}</strong> and keeps your local changes.
+              Nothing is saved until the update is complete.
+            </p>
+          )}
+          {modal === "update" && update && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (
+                  disabled ||
+                  update.conflicts.some((c) => !updateChoices.has(c.path))
+                )
+                  return;
+                void run("Applying the update…", () =>
+                  saveUpdate(update.source, update.remote, updateChoices),
+                );
+              }}
+            >
+              <p>
+                {update.conflicts.length === 1
+                  ? "1 file changed"
+                  : `${update.conflicts.length} files changed`}{" "}
+                both here and on GitHub. Choose which version to keep for each.
+                Nothing changes until you apply the update.
+              </p>
+              {update.conflicts.map((conflict) => {
+                const [theirs, mine] = conflictVersions(conflict);
+                return (
+                  <fieldset key={conflict.path} className="update-conflict">
+                    <legend>{conflict.path}</legend>
+                    <div className="diff">
+                      <div>
+                        <h3>GitHub’s version</h3>
+                        <pre>{theirs || "(Empty file)"}</pre>
+                      </div>
+                      <div>
+                        <h3>Your version</h3>
+                        <pre>{mine || "(Empty file)"}</pre>
+                      </div>
+                    </div>
+                    {(
+                      [
+                        ["mine", "Keep my version"],
+                        ["github", "Use GitHub’s version"],
+                      ] as const
+                    ).map(([choice, label]) => (
+                      <label key={choice} className="checkbox">
+                        <input
+                          type="radio"
+                          name={`update-${conflict.path}`}
+                          checked={updateChoices.get(conflict.path) === choice}
+                          disabled={disabled}
+                          onChange={() =>
+                            setUpdateChoices((current) =>
+                              new Map(current).set(conflict.path, choice),
+                            )
+                          }
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </fieldset>
+                );
+              })}
+              <div className="dialog-actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={!!busy}
+                  onClick={() => {
+                    setModal(null);
+                    setUpdate(undefined);
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="primary"
+                  disabled={
+                    disabled ||
+                    update.conflicts.some((c) => !updateChoices.has(c.path))
+                  }
+                >
+                  Apply update
                 </button>
               </div>
             </form>

@@ -3,6 +3,7 @@ import {
   isMarkdown,
   pendingDeletions,
   visiblePath,
+  type RemoteSnapshot,
   type Repository,
   type RepositoryFullName,
   type TreeEntry,
@@ -17,6 +18,8 @@ const errorGuidance: Partial<Record<number, string>> = {
   422: "GitHub could not apply the request. Check the branch and repository rules.",
 };
 const segment = encodeURIComponent;
+const differentRepository =
+  "GitHub returned a different repository than expected. Your edits are safe locally. Export them before adding a fresh copy.";
 export const validEmail = (email: string) =>
   /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
@@ -49,6 +52,14 @@ export class RepositoryIdentityError extends Error {
   constructor() {
     super(
       "GitHub returned a different repository than expected. Close and reopen Add a repository. Enter the intended repository’s current owner/repository address, then enter its token if needed.",
+    );
+  }
+}
+
+export class RemoteBranchChangedError extends Error {
+  constructor() {
+    super(
+      "The remote branch has changed. Your edits are safe locally. Use Update from GitHub to bring in the newer commits, then sync again.",
     );
   }
 }
@@ -114,8 +125,30 @@ export class GitHubClient {
     const ref = await this.request<{ object: { sha: string } }>(
       `${path}/git/ref/heads/${segment(repository.default_branch)}`,
     );
+    const remote = await this.readSnapshot(path, ref.object.sha);
+    return {
+      id: String(repository.id),
+      fullName: repository.full_name,
+      branch: repository.default_branch,
+      head: remote.head,
+      tree: remote.tree,
+      entries: remote.entries,
+      notes: Array.from(remote.markdown, ([path, content]) => ({
+        path,
+        content,
+        base: content,
+      })),
+      directories: remote.directories,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+  // Shared by download and fetchUpdate so both apply the same tree checks, filters and limits.
+  private async readSnapshot(
+    path: string,
+    head: string,
+  ): Promise<RemoteSnapshot> {
     const commit = await this.request<{ tree: { sha: string } }>(
-      `${path}/git/commits/${ref.object.sha}`,
+      `${path}/git/commits/${head}`,
     );
     const tree = await this.request<{ tree: TreeEntry[]; truncated: boolean }>(
       `${path}/git/trees/${commit.tree.sha}?recursive=1`,
@@ -139,38 +172,49 @@ export class GitHubClient {
         "This web MVP supports up to 1,000 notes and 20 MB of Markdown per repository.",
       );
     }
-    const notes: Workspace["notes"] = [];
+    const contents = new Map<string, string>();
     // Limit concurrent requests to avoid flooding GitHub for larger notebooks.
     for (let start = 0; start < markdown.length; start += 5) {
-      notes.push(
-        ...(await Promise.all(
-          markdown.slice(start, start + 5).map(async (entry) => {
-            const bytes = blobBytes(
-              await this.request<GitBlob>(`${path}/git/blobs/${entry.sha}`),
-              entry.path,
-            );
-            const content = new TextDecoder("utf-8", {
-              fatal: true,
-              ignoreBOM: true,
-            }).decode(bytes);
-            return { path: entry.path, content, base: content };
-          }),
-        )),
-      );
+      for (const [file, content] of await Promise.all(
+        markdown.slice(start, start + 5).map(async (entry) => {
+          const bytes = blobBytes(
+            await this.request<GitBlob>(`${path}/git/blobs/${entry.sha}`),
+            entry.path,
+          );
+          const content = new TextDecoder("utf-8", {
+            fatal: true,
+            ignoreBOM: true,
+          }).decode(bytes);
+          return [entry.path, content] as const;
+        }),
+      ))
+        contents.set(file, content);
     }
     return {
-      id: String(repository.id),
-      fullName: repository.full_name,
-      branch: repository.default_branch,
-      head: ref.object.sha,
+      head,
       tree: commit.tree.sha,
       entries: tree.tree,
-      notes,
       directories: tree.tree
         .filter((e) => e.type === "tree" && visiblePath(e.path))
         .map((e) => e.path),
-      updatedAt: new Date().toISOString(),
+      markdown: contents,
     };
+  }
+  // Reads the stored branch of the verified repository ID; null means GitHub still has the stored head.
+  async fetchUpdate(
+    workspace: Workspace,
+    onRepositoryResolved?: (repository: Repository) => Promise<void>,
+  ): Promise<RemoteSnapshot | null> {
+    const repository = await this.repositoryById(workspace.id);
+    if (String(repository.id) !== workspace.id)
+      throw new Error(differentRepository);
+    await onRepositoryResolved?.(repository);
+    const path = `/repositories/${segment(workspace.id)}`;
+    const ref = await this.request<{ object: { sha: string } }>(
+      `${path}/git/ref/heads/${segment(workspace.branch)}`,
+    );
+    if (ref.object.sha === workspace.head) return null;
+    return this.readSnapshot(path, ref.object.sha);
   }
   // Bound to the repository ID and a blob SHA from the stored tree, so a note's text cannot choose what is fetched.
   async downloadBlob(repositoryId: string, sha: string): Promise<Uint8Array> {
@@ -201,9 +245,7 @@ export class GitHubClient {
       return workspace;
     const repository = await this.repositoryById(workspace.id);
     if (String(repository.id) !== workspace.id)
-      throw new Error(
-        "GitHub returned a different repository than expected. Your edits are safe locally. Export them before adding a fresh copy.",
-      );
+      throw new Error(differentRepository);
     await onRepositoryResolved?.(repository);
     // Keep Git operations bound to the verified ID if the name changes mid-sync.
     const path = `/repositories/${segment(workspace.id)}`;
@@ -212,9 +254,7 @@ export class GitHubClient {
       `${path}/git/ref/heads/${segment(workspace.branch)}`,
     );
     if (current.object.sha !== workspace.head)
-      throw new Error(
-        "The remote branch has changed. Your edits are safe locally. Export your edits and reconcile them outside GitNote before adding a fresh copy.",
-      );
+      throw new RemoteBranchChangedError();
     const blobs: TreeEntry[] = [];
     for (const image of images) {
       const blob = await this.request<{ sha: string }>(

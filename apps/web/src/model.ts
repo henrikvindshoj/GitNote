@@ -36,6 +36,14 @@ export interface Deletion {
   path: string;
   base: string;
 }
+// The state of the branch on GitHub, with Markdown contents by path.
+export interface RemoteSnapshot {
+  head: string;
+  tree: string;
+  entries: TreeEntry[];
+  directories: string[];
+  markdown: Map<string, string>;
+}
 export interface Repository {
   id: number;
   full_name: string;
@@ -376,6 +384,178 @@ export function applySyncResult(
     }),
     updatedAt: synced.updatedAt,
   };
+}
+
+export type UpdateConflict =
+  // Both sides edited the note, or both added it with different content.
+  | { kind: "edited"; path: string; local: string; remote: string }
+  | { kind: "deletedOnGitHub"; path: string; local: string }
+  | { kind: "deletedLocally"; path: string; remote: string }
+  | { kind: "image"; path: string; image: LocalImage };
+export type UpdateChoice = "mine" | "github";
+
+const ancestors = (path: string) =>
+  path
+    .split("/")
+    .slice(0, -1)
+    .map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+
+// A three-way comparison of the last synced, local and GitHub content of each path; unresolved conflicts are left out.
+function mergeUpdate(
+  workspace: Workspace,
+  remote: RemoteSnapshot,
+  choices: ReadonlyMap<string, UpdateChoice>,
+) {
+  const conflicts: UpdateConflict[] = [];
+  const notes: Note[] = [];
+  const deletions: Deletion[] = [];
+  const images: LocalImage[] = [];
+  const resolve = (
+    conflict: UpdateConflict,
+    mine: () => void,
+    github: () => void,
+  ) => {
+    conflicts.push(conflict);
+    const choice = choices.get(conflict.path);
+    if (choice === "mine") mine();
+    else if (choice === "github") github();
+  };
+  for (const note of workspace.notes) {
+    const theirs = remote.markdown.get(note.path);
+    const local = note.content;
+    if (note.base === null) {
+      if (theirs === undefined) notes.push(note);
+      else if (theirs === local) notes.push({ ...note, base: theirs });
+      else
+        resolve(
+          { kind: "edited", path: note.path, local, remote: theirs },
+          () => notes.push({ ...note, base: theirs }),
+          () => notes.push({ ...note, content: theirs, base: theirs }),
+        );
+    } else if (theirs === note.base) notes.push(note);
+    else if (theirs === undefined) {
+      if (local !== note.base)
+        resolve(
+          { kind: "deletedOnGitHub", path: note.path, local },
+          () => notes.push({ ...note, base: null }),
+          () => {},
+        );
+    } else if (local === note.base || local === theirs)
+      notes.push({ ...note, content: theirs, base: theirs });
+    else
+      resolve(
+        { kind: "edited", path: note.path, local, remote: theirs },
+        () => notes.push({ ...note, base: theirs }),
+        () => notes.push({ ...note, content: theirs, base: theirs }),
+      );
+  }
+  for (const deletion of pendingDeletions(workspace)) {
+    const theirs = remote.markdown.get(deletion.path);
+    if (theirs === deletion.base) deletions.push(deletion);
+    else if (theirs !== undefined)
+      resolve(
+        { kind: "deletedLocally", path: deletion.path, remote: theirs },
+        () => deletions.push({ ...deletion, base: theirs }),
+        () =>
+          notes.push({ path: deletion.path, content: theirs, base: theirs }),
+      );
+  }
+  const local = new Set(
+    [...workspace.notes, ...pendingDeletions(workspace)].map((n) => n.path),
+  );
+  for (const [path, content] of remote.markdown)
+    if (!local.has(path)) notes.push({ path, content, base: content });
+  const remoteFiles = new Map(
+    remote.entries.filter((e) => e.type !== "tree").map((e) => [e.path, e]),
+  );
+  const oldFiles = new Map(workspace.entries.map((e) => [e.path, e]));
+  for (const image of workspace.images ?? []) {
+    const theirs = remoteFiles.get(image.path);
+    if (image.synced) {
+      // Synced images are a cache of GitHub content, so keep only those whose blob is unchanged.
+      const old = oldFiles.get(image.path);
+      if (
+        theirs?.type === "blob" &&
+        old?.type === "blob" &&
+        theirs.sha === old.sha
+      )
+        images.push(image);
+    } else if (!theirs) images.push(image);
+    else
+      resolve(
+        { kind: "image", path: image.path, image },
+        () => images.push(image),
+        () => {},
+      );
+  }
+  // Whole-note choices cannot build a valid tree when a kept local file collides with a file or folder on GitHub.
+  const remoteFolders = new Set(
+    remote.entries.filter((e) => e.type === "tree").map((e) => e.path),
+  );
+  for (const item of [...notes, ...images.filter((i) => !i.synced)]) {
+    const parents = ancestors(item.path);
+    if (
+      remoteFolders.has(item.path) ||
+      parents.some((p) => remoteFiles.has(p)) ||
+      ("content" in item &&
+        remoteFiles.has(item.path) &&
+        !remote.markdown.has(item.path))
+    )
+      throw new Error(
+        `${item.path} collides with a file or folder on GitHub. Move or delete it on this device, then update again.`,
+      );
+  }
+  return { conflicts, notes, deletions, images };
+}
+
+export const updateConflicts = (workspace: Workspace, remote: RemoteSnapshot) =>
+  mergeUpdate(workspace, remote, new Map()).conflicts;
+
+// The workspace at GitHub's new head with local changes kept; it needs one choice per conflict.
+export function applyUpdate(
+  workspace: Workspace,
+  remote: RemoteSnapshot,
+  choices: ReadonlyMap<string, UpdateChoice>,
+): Workspace {
+  const { conflicts, notes, deletions, images } = mergeUpdate(
+    workspace,
+    remote,
+    choices,
+  );
+  if (conflicts.some((c) => !choices.has(c.path)))
+    throw new Error("Choose a version for every conflicting file.");
+  const oldFolders = new Set(
+    workspace.entries.filter((e) => e.type === "tree").map((e) => e.path),
+  );
+  const directories = new Set([
+    ...remote.directories,
+    ...workspace.directories.filter((d) => !oldFolders.has(d)),
+    ...[...notes, ...deletions, ...images.filter((i) => !i.synced)].flatMap(
+      (item) => ancestors(item.path),
+    ),
+  ]);
+  return {
+    ...workspace,
+    head: remote.head,
+    tree: remote.tree,
+    entries: remote.entries,
+    notes: notes.sort(byPath),
+    directories: [...directories].sort(),
+    ...((workspace.deletions || deletions.length > 0) && { deletions }),
+    ...(workspace.images && { images }),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+// Markdown paths whose local content or existence differs after an update.
+export function updatedNoteCount(before: Workspace, after: Workspace) {
+  const contents = (w: Workspace) =>
+    new Map(w.notes.map((n) => [n.path, n.content]));
+  const old = contents(before);
+  const next = contents(after);
+  return [...new Set([...old.keys(), ...next.keys()])].filter(
+    (path) => old.get(path) !== next.get(path),
+  ).length;
 }
 
 // A plain `![alt](dest)` round-trips through Write unchanged; titles, escapes and non-ASCII destinations may not.

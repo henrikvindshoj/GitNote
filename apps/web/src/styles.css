@@ -1010,6 +1010,23 @@ dialog {
   overflow-wrap: anywhere;
   font-size: 11px;
 }
+.update-conflict {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 14px 0 0;
+  padding: 0 0 14px;
+  min-width: 0;
+  overflow: hidden;
+}
+.update-conflict legend {
+  padding: 12px 15px;
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.update-conflict label.checkbox {
+  margin: 12px 15px 0;
+}
 .change-actions {
   display: flex;
   justify-content: flex-end;
@@ -1116,9 +1133,14 @@ dialog .muted {
 }
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
   margin-top: 24px;
+}
+/* Narrow dialogs wrap the row instead of breaking button labels. */
+.dialog-actions > button {
+  white-space: nowrap;
 }
 .secondary {
   background: var(--subtle);
@@ -1457,6 +1479,19 @@ button:disabled,
   .changes-pane summary {
     gap: 8px;
     font-size: 11px;
+  }
+}
+@media (max-width: 480px) {
+  /* Pinned to the bottom edge of the scrolling dialog body so Commit and sync stays visible; the negative offsets cover the body's bottom padding. */
+  .sync-actions {
+    position: sticky;
+    bottom: -26px;
+    flex-direction: column;
+    align-items: stretch;
+    margin: 16px -26px -26px;
+    padding: 12px 26px 26px;
+    border-top: 1px solid var(--line);
+    background: var(--surface);
   }
 }
 @media (max-width: 360px) {
