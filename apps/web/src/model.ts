@@ -1,3 +1,5 @@
+import { rewriteMovedLinks } from "./links";
+
 export interface Note {
   path: string;
   content: string;
@@ -241,6 +243,7 @@ export function deleteNote(workspace: Workspace, path: string): Workspace {
 }
 
 // A move of a synced note is staged as a deletion of the old path plus a note at the new path, so sync commits both in one tree.
+// A move to another folder rewrites the note's own relative links and images so they keep pointing at the same files.
 export function moveNote(
   workspace: Workspace,
   from: string,
@@ -278,7 +281,14 @@ export function moveNote(
     directories: [...new Set([...workspace.directories, ...parents])].sort(),
     notes: [
       ...workspace.notes.filter((n) => n !== note),
-      { path, content: note.content, base: deleted?.base ?? null },
+      {
+        path,
+        content:
+          parentPath(from) === parentPath(path)
+            ? note.content
+            : rewriteMovedLinks(note.content, from, path),
+        base: deleted?.base ?? null,
+      },
     ].sort(byPath),
     ...((workspace.deletions || deletions.length > 0) && { deletions }),
   };
