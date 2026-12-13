@@ -2330,6 +2330,45 @@ test("opens Sync changes with nothing to commit, online and offline", async ({
   }
 });
 
+test("explains offline why Commit and sync is disabled and recovers online", async ({
+  page,
+  context,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  await setRepositoryToken(page);
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await page.getByLabel("Markdown source").fill("# Offline edit\n");
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+  const notice =
+    "You’re offline. Your changes are saved on this device and can be synced when the connection returns.";
+  const sync = page.getByRole("button", { name: "Sync changes", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Sync changes" });
+  const commit = dialog.getByRole("button", { name: "Commit and sync" });
+  const status = dialog.locator("form [role=status]");
+
+  await context.setOffline(true);
+  await expect(sync).toBeEnabled();
+  await sync.click();
+  await expect(dialog.getByText(notice)).toBeVisible();
+  await expect(commit).toBeDisabled();
+  await expect(commit).toHaveAccessibleDescription(notice);
+
+  await context.setOffline(false);
+  await expect(dialog.getByText(notice)).toHaveCount(0);
+  await expect(status).toBeEmpty();
+  await expect(commit).toBeEnabled();
+  await expect(commit).not.toHaveAttribute("aria-describedby");
+
+  const region = await status.elementHandle();
+  await context.setOffline(true);
+  await expect(status.getByText(notice)).toBeVisible();
+  expect(await region!.evaluate((element) => element.isConnected)).toBe(true);
+  expect(await region!.textContent()).toBe(notice);
+  await expect(commit).toBeDisabled();
+});
+
 test("offers no account connection or repository discovery", async ({
   page,
 }) => {

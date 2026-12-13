@@ -1592,6 +1592,14 @@ export default function App() {
               ) : (
                 <p>Everything is up to date. There is nothing to commit.</p>
               )}
+              <div role="status">
+                {!online && (
+                  <p className="alert" id="sync-offline-notice">
+                    You’re offline. Your changes are saved on this device and
+                    can be synced when the connection returns.
+                  </p>
+                )}
+              </div>
               {!repositoryToken && (
                 <p className="alert">
                   Set a repository token in Repository settings before syncing.{" "}
@@ -1685,6 +1693,7 @@ export default function App() {
                     !repositoryToken ||
                     !pendingTotal
                   }
+                  aria-describedby={online ? undefined : "sync-offline-notice"}
                 >
                   <RefreshCw size={16} />
                   Commit and sync
