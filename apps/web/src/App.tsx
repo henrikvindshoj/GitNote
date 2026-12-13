@@ -1200,6 +1200,7 @@ export default function App() {
                             setDirectory(parentPath(path));
                             setQuery("");
                             setNotePath(path);
+                            setError("");
                           } else
                             setError(
                               "That note could not be found in this working copy.",
