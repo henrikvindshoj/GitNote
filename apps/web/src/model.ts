@@ -259,12 +259,20 @@ function hasComplexImage(markdown: string): boolean {
 const frontMatter =
   /^\ufeff?(?:---[ \t]*\r?\n(?:[^\n]*\n)*?(?:---|\.\.\.)|\+\+\+[ \t]*\r?\n(?:[^\n]*\n)*?\+\+\+)[ \t]*\r?(?:\n|$)/;
 
+// Write escapes or encodes these characters in link text, so an autolink holding one would not round-trip unchanged.
+const autolinkUrl =
+  /[hH][tT][tT][pP][sS]?:\/\/(?:(?![<>\\`*_[\]~&])[\x21-\x7e])+/.source;
+export const writeAutolinkUrl = new RegExp(`^${autolinkUrl}$`);
+// An http(s) autolink like <https://example.com> is a link, not HTML.
+const htmlTag = new RegExp(`<(?!${autolinkUrl}>)\\/?[a-zA-Z!][^>]*>`);
+
 // These constructs are intentionally source-only so a rich-text round trip cannot silently discard them.
 export function requiresSource(markdown: string): boolean {
   return (
     frontMatter.test(markdown) ||
     hasComplexImage(markdown) ||
-    /<\/?[a-zA-Z!][^>]*>|^\s*\[[^\]]+\]:|^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[[ xX]\]|^\s*\|?.*\|.*\r?\n\s*\|?\s*:?-+/m.test(
+    htmlTag.test(markdown) ||
+    /^\s*\[[^\]]+\]:|^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[[ xX]\]|^\s*\|?.*\|.*\r?\n\s*\|?\s*:?-+/m.test(
       markdown,
     )
   );
