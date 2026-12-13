@@ -680,6 +680,99 @@ test("deletes, restores and syncs note deletions", async ({ page }) => {
   await expect(changesTab).toHaveText("Changes 1");
 });
 
+test("renames and moves a note and syncs the move", async ({ page }) => {
+  const writes = await mockGitHub(page);
+  await addRepository(page);
+  const readme = page.getByRole("button", { name: /README.md/ });
+  const moveButton = page.getByRole("button", { name: "Rename or move" });
+  const dialog = page.getByRole("dialog", { name: "Rename or move note" });
+  const pathField = dialog.getByLabel("Note path");
+  const linksLine = dialog.getByText("Links are not updated.");
+  const heading = page.locator(".editor-heading");
+  const content = page.getByRole("textbox", { name: "Note content" });
+  const changesTab = page.getByRole("button", { name: /^Changes/ });
+
+  await readme.click();
+  await expect(content).toContainText("A place for ideas");
+  expect(
+    await heading
+      .locator("button[aria-label]")
+      .evaluateAll((buttons) => buttons.map((b) => b.ariaLabel)),
+  ).toEqual(["Download Markdown", "Rename or move", "Delete note"]);
+  await moveButton.click();
+  await expect(pathField).toHaveValue("README.md");
+  await expect(pathField).toBeFocused();
+  await expect(dialog).toContainText("A missing extension becomes .md.");
+  await expect(linksLine).toHaveCount(0);
+
+  await pathField.fill("ideas/advanced.md");
+  await expect(linksLine).toBeVisible();
+  await dialog.getByRole("button", { name: "Move note" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "That path already exists.",
+  );
+  await pathField.fill("renamed");
+  await expect(linksLine).toHaveCount(0);
+  await pathField.fill("");
+  await expect(
+    dialog.getByRole("button", { name: "Move note" }),
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(readme).toBeVisible();
+  await expect(heading).toContainText("README.md");
+  await expect(changesTab).toHaveText("Changes 0");
+
+  await moveButton.click();
+  await pathField.fill("archive/notes");
+  await expect(linksLine).toBeVisible();
+  await dialog.getByRole("button", { name: "Move note" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(heading).toContainText("archive/notes.md");
+  await expect(content).toContainText("A place for ideas");
+  await expect(readme).toHaveCount(0);
+  await expect(changesTab).toHaveText("Changes 2");
+
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    await changesTab.click();
+    await expect(
+      page
+        .locator("details", { hasText: "README.md" })
+        .locator(".change-kind.deleted"),
+    ).toHaveText("D");
+    await expect(
+      page
+        .locator("details", { hasText: "archive/notes.md" })
+        .locator(".change-kind"),
+    ).toHaveText("A");
+    await page.getByRole("button", { name: /^Notes \d/ }).click();
+  }
+
+  await setRepositoryToken(page);
+  await page.getByRole("button", { name: /^Sync changes/ }).click();
+  await fillAuthor(page);
+  await page.getByRole("button", { name: "Commit and sync" }).click();
+  await expect(page.getByText(/Synced .* Commit newcommi/)).toBeVisible();
+  expect(writes.map(({ method, path }) => [method, path])).toEqual([
+    ["POST", "/repositories/1/git/trees"],
+    ["POST", "/repositories/1/git/commits"],
+    ["PATCH", "/repositories/1/git/refs/heads/main"],
+  ]);
+  expect(writes[0].body).toEqual({
+    base_tree: "tree1",
+    tree: [
+      {
+        path: "archive/notes.md",
+        mode: "100644",
+        type: "blob",
+        content: "# A place for ideas\n\nStart writing here.\n",
+      },
+      { path: "README.md", mode: "100644", type: "blob", sha: null },
+    ],
+  });
+  await expect(changesTab).toHaveText("Changes 0");
+});
 test("keeps a pending deletion when sync is refused", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockGitHub(page);
