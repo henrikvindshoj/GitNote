@@ -36,11 +36,13 @@ import {
   changes,
   deleteNote,
   fileName,
+  isEmptyDirectory,
   moveNote,
   noteMatchesQuery,
   notePreview,
   parentPath,
   pendingDeletions,
+  removeDirectory,
   repositoryAddress,
   restoreNote,
   safePath,
@@ -1016,6 +1018,32 @@ export default function App() {
                       <span title={directory}>
                         {directory ? fileName(directory) : "All notes"}
                       </span>
+                      {directory && isEmptyDirectory(workspace, directory) && (
+                        <button
+                          aria-label="Delete folder"
+                          title="Delete folder"
+                          disabled={disabled}
+                          onClick={() => {
+                            try {
+                              updateWorkspace(
+                                removeDirectory(
+                                  latestWorkspaces.current.find(
+                                    (w) => w.id === workspace.id,
+                                  )!,
+                                  directory,
+                                ),
+                              );
+                            } catch (cause) {
+                              setError((cause as Error).message);
+                              return;
+                            }
+                            setDirectory(parentPath(directory));
+                            setQuery("");
+                          }}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      )}
                       <button
                         aria-label="New folder"
                         title="New folder"
