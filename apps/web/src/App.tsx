@@ -1183,14 +1183,12 @@ export default function App() {
               <section className="changes-pane">
                 <div className="changes-heading">
                   <h2>
-                    {pendingTotal
-                      ? "Ready when you are."
-                      : "Everything is up to date."}
+                    {pendingTotal ? "Ready when you are." : "No local changes."}
                   </h2>
                   <p>
                     {pendingTotal
                       ? `${pendingTotal} changed ${pendingTotal === 1 ? "file" : "files"} waiting to be committed to ${workspace.branch}.`
-                      : "Your working copy has no uncommitted changes."}
+                      : `Your working copy has no uncommitted changes. GitNote has not checked GitHub for newer commits on ${workspace.branch}.`}
                   </p>
                 </div>
                 {dirty.map((n) => (
@@ -1590,7 +1588,7 @@ export default function App() {
                   . Remote changes will never be overwritten.
                 </p>
               ) : (
-                <p>Everything is up to date. There is nothing to commit.</p>
+                <p>No local changes. There is nothing to commit.</p>
               )}
               <div role="status">
                 {!online && (
