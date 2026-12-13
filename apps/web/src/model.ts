@@ -216,6 +216,28 @@ export function restoreNote(workspace: Workspace, path: string): Workspace {
   };
 }
 
+export function isEmptyDirectory(workspace: Workspace, path: string): boolean {
+  const prefix = `${path}/`;
+  return ![
+    ...workspace.notes,
+    ...workspace.directories.map((d) => ({ path: d })),
+    ...(workspace.images ?? []),
+    ...pendingDeletions(workspace),
+    ...workspace.entries,
+  ].some((item) => item.path.startsWith(prefix));
+}
+
+export function removeDirectory(workspace: Workspace, path: string): Workspace {
+  if (!workspace.directories.includes(path))
+    throw new Error("That folder does not exist.");
+  if (!isEmptyDirectory(workspace, path))
+    throw new Error("Only empty folders can be deleted.");
+  return {
+    ...workspace,
+    directories: workspace.directories.filter((d) => d !== path),
+  };
+}
+
 // Apply a sync of `sent` to `current`, the copy as it is now, so edits made while it ran stay pending.
 export function applySyncResult(
   sent: Workspace,
