@@ -1,5 +1,11 @@
 import { readFile } from "node:fs/promises";
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import {
+  test,
+  expect,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 
 async function mockGitHub(
   page: Page,
@@ -1111,6 +1117,337 @@ test("shows images at an Obsidian-style width and keeps the width in the Markdow
   await expect.poll(() => width(images.nth(0))).toBe(200);
   await page.getByRole("button", { name: "Source", exact: true }).click();
   await expect(page.getByLabel("Markdown source")).toHaveValue(source);
+});
+
+async function seedNotes(
+  page: Page,
+  notes: { path: string; content: string }[],
+  directories: string[] = [],
+) {
+  await page.goto("/");
+  await page.evaluate(
+    async ({ notes, directories }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open("gitnote-web", 1);
+        request.onupgradeneeded = () =>
+          request.result.createObjectStore("workspaces", { keyPath: "id" });
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("workspaces", "readwrite");
+        tx.objectStore("workspaces").put({
+          id: "links-fixture",
+          fullName: "writer/links",
+          branch: "main",
+          head: "fixture",
+          tree: "fixture",
+          entries: [],
+          notes: notes.map((note) => ({ ...note, base: note.content })),
+          directories,
+          updatedAt: new Date().toISOString(),
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    },
+    { notes, directories },
+  );
+  await page.reload();
+}
+
+const sibling = "nested/Sibling note.md";
+const resume = "nested/Résumé Æble #1.md";
+const resumeHref = "R%C3%A9sum%C3%A9%20%C3%86ble%20%231.md";
+
+async function openSibling(page: Page, content: string, more = "") {
+  await seedNotes(
+    page,
+    [
+      { path: sibling, content },
+      { path: resume, content: "The destination\n" },
+      ...(more ? [{ path: "nested/Other.md", content: more }] : []),
+    ],
+    ["nested"],
+  );
+  await page.getByRole("button", { name: /^nested/ }).click();
+  await page.getByRole("button", { name: /Sibling note\.md/ }).click();
+  await expect(
+    page.getByRole("button", { name: "Write", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".editor-heading .muted")).toHaveText(sibling);
+}
+
+test.describe("relative note links", () => {
+  test("opens a sibling note from a rendered relative link without navigating", async ({
+    page,
+  }) => {
+    const content = `[Résumé](${resumeHref})\n`;
+    await openSibling(page, content);
+    const url = page.url();
+    const open = page.getByRole("button", { name: "Open linked note" });
+    await page.locator(".tiptap a").click();
+    await expect(open).toBeVisible();
+    await expect(open).toHaveAttribute("title", "Open linked note");
+
+    await page.getByRole("button", { name: "Insert link" }).click();
+    await expect(page.getByLabel("Link URL")).toHaveValue("Résumé Æble #1.md");
+    await page.getByRole("button", { name: "Apply link" }).click();
+    await expect(page.locator(".link-form")).toHaveCount(0);
+    await expect(page.getByText("No uncommitted changes")).toBeVisible();
+
+    await open.click();
+    await expect(page.locator(".editor-heading .muted")).toHaveText(resume);
+    await expect(page.locator(".folder-heading span")).toHaveText("nested");
+    await expect(page.locator(".file-row.active")).toHaveCount(1);
+    await expect(page.locator(".file-row.active")).toContainText(
+      "Résumé Æble #1.md",
+    );
+    expect(page.url()).toBe(url);
+    await page.getByRole("button", { name: /Sibling note\.md/ }).click();
+    await page.getByRole("button", { name: "Source", exact: true }).click();
+    await expect(page.getByLabel("Markdown source")).toHaveValue(content);
+  });
+
+  test("opens a linked note with the keyboard only", async ({ page }) => {
+    await openSibling(page, `[Résumé](${resumeHref})\n`);
+    await page.getByRole("textbox", { name: "Note content" }).focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    const open = page.getByRole("button", { name: "Open linked note" });
+    await expect(open).toBeVisible();
+    for (let i = 0; i < 5; i++) {
+      await page.keyboard.press("Shift+Tab");
+      if (await open.evaluate((button) => button === document.activeElement))
+        break;
+    }
+    await expect(open).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".editor-heading .muted")).toHaveText(resume);
+  });
+
+  test("clicking link text places the caret for editing and keeps the destination", async ({
+    page,
+  }) => {
+    await openSibling(page, `[Résumé](${resumeHref})\n`);
+    const link = page.locator(".tiptap a");
+    await link.click();
+    await page.keyboard.type("X");
+    await expect(link).toContainText("X");
+    const text = await link.textContent();
+    expect(text).toHaveLength(7);
+    expect(text?.replace("X", "")).toBe("Résumé");
+    await page.getByRole("button", { name: "Source", exact: true }).click();
+    await expect(page.getByLabel("Markdown source")).toHaveValue(
+      `[${text}](${resumeHref})`,
+    );
+  });
+
+  test("a missing or unsafe target opens nothing", async ({ page }) => {
+    const targets = [
+      "missing.md",
+      "../../outside.md",
+      ".hidden/x.md",
+      "image.png",
+    ];
+    const content = targets
+      .map((target, i) => `[link ${i}](${target})`)
+      .join("\n\n");
+    await openSibling(page, `${content}\n`);
+    const url = page.url();
+    for (const [i] of targets.entries()) {
+      await page.locator(".tiptap a", { hasText: `link ${i}` }).click();
+      await page.getByRole("button", { name: "Open linked note" }).click();
+      await expect(page.getByRole("alert")).toContainText(
+        "That note could not be found in this working copy.",
+      );
+      await expect(page.locator(".editor-heading .muted")).toHaveText(sibling);
+      expect(page.url()).toBe(url);
+      await page.getByRole("button", { name: "Dismiss error" }).click();
+      await expect(page.getByRole("alert")).toHaveCount(0);
+    }
+    await expect(page.getByText("No uncommitted changes")).toBeVisible();
+  });
+
+  test("clicking a relative link never navigates or opens a page", async ({
+    page,
+    context,
+  }) => {
+    await openSibling(
+      page,
+      `[Résumé](${resumeHref}) and [root](/root.md) and [up](../up.md)\n`,
+    );
+    const url = page.url();
+    const pages: string[] = [];
+    const navigations: string[] = [];
+    const requests: string[] = [];
+    context.on("page", (opened) => pages.push(opened.url()));
+    page.on("framenavigated", (frame) => navigations.push(frame.url()));
+    page.on("request", (request) => requests.push(request.url()));
+    for (const name of ["Résumé", "root", "up"]) {
+      const link = page.locator(".tiptap a", { hasText: name });
+      await link.click();
+      await link.click({ button: "middle" });
+      await link.click({ modifiers: ["ControlOrMeta"] });
+    }
+    await page.waitForTimeout(500);
+    expect(pages).toEqual([]);
+    expect(navigations).toEqual([]);
+    expect(requests).toEqual([]);
+    expect(page.url()).toBe(url);
+    await expect(page.locator(".editor-heading .muted")).toHaveText(sibling);
+  });
+
+  test("ignores a link fragment", async ({ page }) => {
+    await openSibling(
+      page,
+      "[Other](Other.md#Heading)\n",
+      "# Heading\n\nOther note\n",
+    );
+    await page.locator(".tiptap a").click();
+    await page.getByRole("button", { name: "Open linked note" }).click();
+    await expect(page.locator(".editor-heading .muted")).toHaveText(
+      "nested/Other.md",
+    );
+  });
+
+  test("web and mail links get no open button", async ({ page }) => {
+    await openSibling(
+      page,
+      `[site](https://example.com)\n\n[mail](mailto:a@example.com)\n\n[note](${resumeHref})\n`,
+    );
+    const open = page.getByRole("button", { name: "Open linked note" });
+    await page.locator(".tiptap a", { hasText: "note" }).click();
+    await expect(open).toBeVisible();
+    await page.locator(".tiptap a", { hasText: "site" }).click();
+    await expect(open).toHaveCount(0);
+    await page.locator(".tiptap a", { hasText: "mail" }).click();
+    await expect(open).toHaveCount(0);
+  });
+
+  test("the link dialog saves a relative note path encoded", async ({
+    page,
+  }) => {
+    await openSibling(page, "Read this next\n");
+    await page.locator(".tiptap p").click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Shift+Home");
+    await page.getByRole("button", { name: "Insert link" }).click();
+    const input = page.getByLabel("Link URL");
+    await expect(input).toHaveAttribute("type", "text");
+    await expect(input).toHaveAttribute(
+      "placeholder",
+      "https://example.com or Other note.md",
+    );
+    await input.fill("Résumé Æble #1.md");
+    await page.getByRole("button", { name: "Apply link" }).click();
+    await page.getByRole("button", { name: "Source", exact: true }).click();
+    await expect(page.getByLabel("Markdown source")).toHaveValue(
+      `[Read this next](${resumeHref})`,
+    );
+    await page.getByRole("button", { name: "Write", exact: true }).click();
+    await page.locator(".tiptap a").click();
+    await page.getByRole("button", { name: "Open linked note" }).click();
+    await expect(page.locator(".editor-heading .muted")).toHaveText(resume);
+  });
+
+  test("the link dialog still saves web and mail addresses unchanged", async ({
+    page,
+  }) => {
+    await openSibling(page, "one\n\ntwo\n");
+    for (const [text, href] of [
+      ["one", "https://example.com"],
+      ["two", "mailto:a@example.com"],
+    ]) {
+      await page
+        .locator(".tiptap p", { hasText: text })
+        .dblclick({ position: { x: 4, y: 8 } });
+      await page.getByRole("button", { name: "Insert link" }).click();
+      await page.getByLabel("Link URL").fill(href);
+      await page.getByRole("button", { name: "Apply link" }).click();
+      await expect(page.locator(".link-form")).toHaveCount(0);
+    }
+    await page.getByRole("button", { name: "Source", exact: true }).click();
+    await expect(page.getByLabel("Markdown source")).toHaveValue(
+      "[one](https://example.com)\n\n[two](mailto:a@example.com)",
+    );
+  });
+
+  test("the link dialog rejects unsafe targets", async ({ page }) => {
+    const content = "Pick me\n";
+    await openSibling(page, content);
+    await page.locator(".tiptap p").click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Shift+Home");
+    await page.getByRole("button", { name: "Insert link" }).click();
+    const input = page.getByLabel("Link URL");
+    const message =
+      "Enter an https, http or mailto address, or a relative path to a .md note in this repository.";
+    for (const value of [
+      "javascript:alert(1)",
+      "data:text/html,x",
+      "file:///etc/passwd",
+      "/root.md",
+      "//host/x.md",
+      "a\\b.md",
+      "../../outside.md",
+      "photo.png",
+    ]) {
+      await input.fill(value);
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      await expect(input).not.toHaveAttribute("aria-invalid");
+      await page.getByRole("button", { name: "Apply link" }).click();
+      const alert = page.locator(".link-form").getByRole("alert");
+      await expect(alert).toHaveText(message);
+      await expect(input).toHaveAttribute("aria-invalid", "true");
+      await expect(input).toHaveAttribute(
+        "aria-describedby",
+        (await alert.getAttribute("id"))!,
+      );
+      await expect(page.locator(".tiptap a")).toHaveCount(0);
+    }
+    await expect(page.getByText("No uncommitted changes")).toBeVisible();
+    await page.getByRole("button", { name: "Source", exact: true }).click();
+    await expect(page.getByLabel("Markdown source")).toHaveValue(content);
+  });
+
+  test("following links never rewrites existing destinations", async ({
+    page,
+  }) => {
+    const mixed = "nested/Mixed links.md";
+    const content = `See [Résumé](${resumeHref}), [top](../Top%20note.md) and [site](https://example.com).\n\nAlso [other](./Other.md#Heading) and [up](../nested/Other.md).\n`;
+    await seedNotes(
+      page,
+      [
+        { path: mixed, content },
+        { path: resume, content: "The destination\n" },
+        { path: "nested/Other.md", content: "Other\n" },
+        { path: "Top note.md", content: "[back](nested/Mixed%20links.md)\n" },
+      ],
+      ["nested"],
+    );
+    const url = page.url();
+    await page.getByRole("button", { name: /^nested/ }).click();
+    await page.getByRole("button", { name: /Mixed links\.md/ }).click();
+    const heading = page.locator(".editor-heading .muted");
+    await expect(heading).toHaveText(mixed);
+    const open = page.getByRole("button", { name: "Open linked note" });
+    await page.locator(".tiptap a", { hasText: "site" }).click();
+    await expect(open).toHaveCount(0);
+    await page.locator(".tiptap a", { hasText: "other" }).click();
+    await page.locator(".tiptap a", { hasText: "top" }).click();
+    await open.click();
+    await expect(heading).toHaveText("Top note.md");
+    await expect(page.locator(".folder-heading span")).toHaveText("All notes");
+    await page.locator(".tiptap a", { hasText: "back" }).click();
+    await open.click();
+    await expect(heading).toHaveText(mixed);
+    await expect(page.getByText("No uncommitted changes")).toBeVisible();
+    await page.getByRole("button", { name: "Source", exact: true }).click();
+    await expect(page.getByLabel("Markdown source")).toHaveValue(content);
+    expect(page.url()).toBe(url);
+  });
 });
 
 async function serveNote(page: Page, sha: string, content: string) {
@@ -2741,6 +3078,162 @@ test("keeps a legacy reused address hidden after offline removal and reload", as
   await expect(
     page.getByRole("textbox", { name: "Note content" }),
   ).toContainText("Pending in 2");
+});
+
+const newerReleaseMarker =
+  '<meta name="gitnote-test-release" content="newer" />';
+
+async function openControlledApp(page: Page) {
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "Add your first repository" }),
+  ).toBeEnabled();
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+}
+
+function shellCaches(page: Page) {
+  return page.evaluate(async () =>
+    Promise.all(
+      (await caches.keys()).map(async (name) => {
+        const cache = await caches.open(name);
+        const shell = await cache.match("/index.html");
+        return {
+          name,
+          html: shell ? await shell.text() : null,
+          urls: (await cache.keys()).map(
+            (request) => new URL(request.url).pathname,
+          ),
+        };
+      }),
+    ),
+  );
+}
+
+// Serves the built page as a newer release: it carries a marker and loads the
+// real entry script under a hashed name the original build does not have.
+async function routeNewerRelease(
+  page: Page,
+  context: BrowserContext,
+  abortNewAsset = false,
+) {
+  const origin = new URL(page.url()).origin;
+  const newAssetRequests: string[] = [];
+  await context.route(
+    (url) =>
+      url.origin === origin && ["/", "/index.html"].includes(url.pathname),
+    async (route) => {
+      const response = await route.fetch();
+      const html = (await response.text())
+        .replace(/\/assets\/(index-[^".]+)\.js/, "/assets/$1-newer.js")
+        .replace("<head>", `<head>${newerReleaseMarker}`);
+      await route.fulfill({ response, body: html });
+    },
+  );
+  await context.route(/\/assets\/index-[^/]+-newer\.js$/, async (route) => {
+    newAssetRequests.push(route.request().url());
+    if (abortNewAsset) return route.abort();
+    const response = await route.fetch({
+      url: route.request().url().replace("-newer.js", ".js"),
+    });
+    await route.fulfill({ response });
+  });
+  return newAssetRequests;
+}
+
+test("serves the newer release loaded online after an offline reload", async ({
+  page,
+  context,
+}) => {
+  await openControlledApp(page);
+  expect(await shellCaches(page)).toHaveLength(1);
+  await routeNewerRelease(page, context);
+  await page.reload();
+  await expect(page.locator('meta[name="gitnote-test-release"]')).toHaveCount(
+    1,
+  );
+  await expect(
+    page.getByRole("button", { name: "Add your first repository" }),
+  ).toBeEnabled();
+  await expect
+    .poll(async () =>
+      (await shellCaches(page)).map(({ html, urls }) => ({
+        newer: html?.includes(newerReleaseMarker),
+        newAsset: urls.some((url) => url.endsWith("-newer.js")),
+      })),
+    )
+    .toEqual([{ newer: true, newAsset: true }]);
+
+  await context.unrouteAll();
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator('meta[name="gitnote-test-release"]')).toHaveCount(
+    1,
+  );
+  await expect(
+    page.getByRole("button", { name: "Add your first repository" }),
+  ).toBeVisible();
+  await expect(page.getByText("Offline · keep writing")).toBeVisible();
+});
+
+test("keeps the previous offline copy when a release refresh fails", async ({
+  page,
+  context,
+}) => {
+  await openControlledApp(page);
+  const [original] = await shellCaches(page);
+  const newAssetRequests = await routeNewerRelease(page, context, true);
+  await page.reload();
+  await expect(page.locator('meta[name="gitnote-test-release"]')).toHaveCount(
+    1,
+  );
+  // The page and the worker's refresh each request the new asset once.
+  await expect.poll(() => newAssetRequests.length).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => shellCaches(page)).toEqual([original]);
+
+  await context.unrouteAll();
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText("Offline · keep writing")).toBeVisible();
+  await expect(page.locator('meta[name="gitnote-test-release"]')).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByRole("button", { name: "Add your first repository" }),
+  ).toBeVisible();
+});
+
+test("lists and restores a pending deletion after an offline reload", async ({
+  page,
+  context,
+}) => {
+  await mockGitHub(page);
+  await openControlledApp(page);
+  await downloadRepository(page);
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Delete note", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Delete note?" })
+    .getByRole("button", { name: "Delete note" })
+    .click();
+  const changesTab = page.getByRole("button", { name: /^Changes/ });
+  await expect(changesTab).toHaveText("Changes 1");
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText("Offline · keep writing")).toBeVisible();
+  await expect(changesTab).toHaveText("Changes 1");
+  await changesTab.click();
+  const change = page.locator("details", { hasText: "README.md" });
+  await expect(change.locator(".change-kind.deleted")).toHaveText("D");
+  await expect(change.locator("summary")).toContainText("Deleted");
+  await change.locator("summary").click();
+  await change.getByRole("button", { name: "Restore README.md" }).click();
+  await expect(page.getByText("Everything is up to date.")).toBeVisible();
+  await page.getByRole("button", { name: /^Notes \d/ }).click();
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Note content" }),
+  ).toContainText("A place for ideas");
 });
 
 test("preserves an exact .git repository name and its verified ID for its token", async ({

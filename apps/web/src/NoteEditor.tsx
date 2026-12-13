@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   EditorContent,
   useEditor,
+  useEditorState,
   type Editor,
   type JSONContent,
 } from "@tiptap/react";
@@ -20,6 +21,7 @@ import {
   Quote,
   Code,
   Link,
+  FileSymlink,
   Undo2,
   Redo2,
   Minus,
@@ -34,11 +36,36 @@ import {
   type Note,
 } from "./model";
 import { imageWidth, resolveImagePath } from "./images";
+import { isRelativeLink, noteLinkHref, resolveNoteLink } from "./links";
 
 // Office apps put a rendered image beside the copied text; only take over pastes that carry no plain text.
 function pastedFile(data: DataTransfer | null) {
   return data?.types.includes("text/plain") ? undefined : data?.files[0];
 }
+
+// A relative or root link would load a page on the app's own origin, so clicks on one never navigate; ProseMirror still places the caret.
+function blockAppNavigation(event: MouseEvent) {
+  const href =
+    event.target instanceof Element
+      ? event.target.closest("a")?.getAttribute("href")
+      : null;
+  if (href && (isRelativeLink(href) || href.startsWith("/")))
+    event.preventDefault();
+  return false;
+}
+
+// A relative target is shown as a plain path; one with a bad escape is shown raw.
+function shownHref(href: string) {
+  if (!isRelativeLink(href)) return href;
+  try {
+    return decodeURIComponent(href);
+  } catch {
+    return href;
+  }
+}
+
+const linkError =
+  "Enter an https, http or mailto address, or a relative path to a .md note in this repository.";
 
 // Images are inline, so a paragraph holding only an image stays a paragraph; Tiptap unwraps it into the document, where edits merge neighbouring images.
 const ImageParagraph = Paragraph.extend({
@@ -150,6 +177,7 @@ export default function NoteEditor({
   onPasteImage,
   loadImage,
   onDelete,
+  onOpenLink,
 }: {
   note: Note;
   onChange: (content: string) => void;
@@ -158,6 +186,7 @@ export default function NoteEditor({
   onPasteImage: (bytes: Uint8Array) => string | null;
   loadImage: (path: string) => Promise<boolean>;
   onDelete: () => void;
+  onOpenLink: (path: string | null) => void;
 }) {
   const latest = useRef({ note, findImage, onPasteImage, loadImage });
   latest.current = { note, findImage, onPasteImage, loadImage };
@@ -218,6 +247,10 @@ export default function NoteEditor({
   }, [sourceRequired]);
   const [linkOpen, setLinkOpen] = useState(false);
   const [url, setUrl] = useState("");
+  // An existing relative target is shown decoded; submitting it unchanged keeps the original href.
+  const [shownLink, setShownLink] = useState({ href: "", value: "" });
+  const [urlInvalid, setUrlInvalid] = useState(false);
+  const linkErrorId = useId();
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
@@ -258,6 +291,10 @@ export default function NoteEditor({
         "aria-multiline": "true",
         spellcheck: "true",
       },
+      handleDOMEvents: {
+        click: (_view, event) => blockAppNavigation(event),
+        auxclick: (_view, event) => blockAppNavigation(event),
+      },
       handlePaste: (view, event) => {
         const file = pastedFile(event.clipboardData);
         if (!file) return false;
@@ -282,6 +319,10 @@ export default function NoteEditor({
       onChange(editor.markdown!.serialize(plainAutolinks(editor.getJSON()))),
   });
   editorRef.current = editor;
+  const linkHref = useEditorState({
+    editor,
+    selector: ({ editor }) => String(editor?.getAttributes("link").href ?? ""),
+  });
   useEffect(() => {
     editor?.setEditable(!disabled, false);
   }, [editor, disabled]);
@@ -419,12 +460,26 @@ export default function NoteEditor({
             title="Insert link"
             disabled={disabled}
             onClick={() => {
-              setUrl(editor?.getAttributes("link").href ?? "");
+              const href = String(editor?.getAttributes("link").href ?? "");
+              const value = shownHref(href);
+              setShownLink({ href, value });
+              setUrl(value);
+              setUrlInvalid(false);
               setLinkOpen(!linkOpen);
             }}
           >
             <Link size={17} />
           </button>
+          {linkHref && isRelativeLink(linkHref) && (
+            <button
+              aria-label="Open linked note"
+              title="Open linked note"
+              disabled={disabled}
+              onClick={() => onOpenLink(resolveNoteLink(note.path, linkHref))}
+            >
+              <FileSymlink size={17} />
+            </button>
+          )}
         </div>
       )}
       {linkOpen && !showSource && (
@@ -432,24 +487,38 @@ export default function NoteEditor({
           className="link-form"
           onSubmit={(event) => {
             event.preventDefault();
-            if (/^(https?:\/\/|mailto:)/i.test(url)) {
-              editor
-                ?.chain()
-                .focus()
-                .extendMarkRange("link")
-                .setLink({ href: url })
-                .run();
-              setLinkOpen(false);
+            const value = url.trim();
+            const href =
+              isRelativeLink(shownLink.href) && value === shownLink.value
+                ? shownLink.href
+                : /^(https?:\/\/|mailto:)/i.test(value)
+                  ? value
+                  : noteLinkHref(note.path, value);
+            if (!href) {
+              setUrlInvalid(true);
+              return;
             }
+            editor
+              ?.chain()
+              .focus()
+              .extendMarkRange("link")
+              .setLink({ href })
+              .run();
+            setLinkOpen(false);
           }}
         >
           <input
             aria-label="Link URL"
-            type="url"
+            type="text"
             required
-            placeholder="https://example.com"
+            placeholder="https://example.com or Other note.md"
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
+            aria-invalid={urlInvalid || undefined}
+            aria-describedby={urlInvalid ? linkErrorId : undefined}
+            onChange={(e) => {
+              setUrl(e.target.value);
+              setUrlInvalid(false);
+            }}
           />
           <button className="primary">Apply link</button>
           <button
@@ -461,6 +530,11 @@ export default function NoteEditor({
           >
             Remove link
           </button>
+          {urlInvalid && (
+            <p id={linkErrorId} className="alert error" role="alert">
+              {linkError}
+            </p>
+          )}
         </form>
       )}
       {sourceRequired && (

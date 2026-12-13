@@ -1,5 +1,6 @@
 import {
   parentPath,
+  resolveRelativePath,
   safePath,
   visiblePath,
   type LocalImage,
@@ -116,27 +117,7 @@ export function resolveImagePath(notePath: string, src: string) {
     /[?#\\]/.test(src)
   )
     return null;
-  const parts = parentPath(notePath).split("/").filter(Boolean);
-  for (const segment of src.split("/")) {
-    let part: string;
-    try {
-      part = decodeURIComponent(segment);
-    } catch {
-      return null;
-    }
-    if (part.includes("/")) return null;
-    if (part === ".") continue;
-    if (part === "..") {
-      if (!parts.length) return null;
-      parts.pop();
-    } else parts.push(part);
-  }
-  const path = parts.join("/");
-  try {
-    return safePath(path) === path ? path : null;
-  } catch {
-    return null;
-  }
+  return resolveRelativePath(notePath, src);
 }
 
 // Obsidian's `![alt|800](...)` width suffix: only the last `|` counts, and only when digits run to the end.
