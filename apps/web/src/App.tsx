@@ -1586,8 +1586,8 @@ export default function App() {
               <p className="muted">A missing extension becomes .md.</p>
               {parentPath(newPath.trim()) !== parentPath(note.path) && (
                 <p className="alert">
-                  Links are not updated. Images pasted into this note and links
-                  from other notes may stop working.
+                  Links from other notes to this note are not updated and may
+                  stop working.
                 </p>
               )}
               <div className="dialog-actions">
