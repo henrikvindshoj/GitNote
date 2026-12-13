@@ -180,6 +180,7 @@ export default function NoteEditor({
   onMove,
   onDelete,
   onOpenLink,
+  hasNote,
 }: {
   note: Note;
   onChange: (content: string) => void;
@@ -190,6 +191,7 @@ export default function NoteEditor({
   onMove: () => void;
   onDelete: () => void;
   onOpenLink: (path: string | null) => void;
+  hasNote: (path: string) => boolean;
 }) {
   const latest = useRef({ note, findImage, onPasteImage, loadImage });
   latest.current = { note, findImage, onPasteImage, loadImage };
@@ -505,7 +507,7 @@ export default function NoteEditor({
                 ? shownLink.href
                 : /^(https?:\/\/|mailto:)/i.test(value)
                   ? value
-                  : noteLinkHref(note.path, value);
+                  : noteLinkHref(note.path, value, hasNote);
             if (!href) {
               setUrlInvalid(true);
               return;

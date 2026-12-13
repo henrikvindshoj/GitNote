@@ -15,8 +15,24 @@ export function resolveNoteLink(notePath: string, href: string) {
   return path ? resolveRelativePath(notePath, path) : null;
 }
 
-// The dialog takes a plain path as the user sees it and saves it percent-encoded; a typed `#` is part of the file name.
-export function noteLinkHref(notePath: string, input: string) {
+const encodeName = (text: string) =>
+  encodeURIComponent(text).replace(/\(/g, "%28").replace(/\)/g, "%29");
+
+const encodeSegments = (value: string, encode: (segment: string) => string) =>
+  value
+    .split("/")
+    .map((segment) =>
+      segment === "." || segment === ".." ? segment : encode(segment),
+    )
+    .join("/");
+
+// The dialog saves a typed path percent-encoded; a typed `#` is part of the file name. A value with `%` links a note of exactly that
+// literal name if one exists, is read literally if an escape is malformed, and is otherwise kept as already encoded and checked decoded.
+export function noteLinkHref(
+  notePath: string,
+  input: string,
+  hasNote: (path: string) => boolean,
+) {
   const value = input.trim();
   if (
     !value ||
@@ -25,16 +41,20 @@ export function noteLinkHref(notePath: string, input: string) {
     value.includes("\\")
   )
     return null;
-  const href = value
-    .split("/")
-    .map((segment) =>
-      segment === "." || segment === ".."
-        ? segment
-        : encodeURIComponent(segment)
-            .replace(/\(/g, "%28")
-            .replace(/\)/g, "%29"),
-    )
-    .join("/");
-  const path = resolveNoteLink(notePath, href);
-  return path && isMarkdown(path) ? href : null;
+  const markdownPath = (href: string) => {
+    const path = resolveNoteLink(notePath, href);
+    return path && isMarkdown(path) ? path : null;
+  };
+  const literal = encodeSegments(value, encodeName);
+  const literalPath = markdownPath(literal);
+  if (!value.includes("%") || /%(?![0-9a-f]{2})/i.test(value))
+    return literalPath ? literal : null;
+  if (literalPath && hasNote(literalPath)) return literal;
+  const encoded = encodeSegments(value, (segment) =>
+    segment
+      .split(/(%[0-9a-f]{2})/i)
+      .map((part, i) => (i % 2 ? part : encodeName(part)))
+      .join(""),
+  );
+  return markdownPath(encoded) ? encoded : null;
 }
