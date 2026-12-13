@@ -412,6 +412,56 @@ test("creates nested notes and folders, searches, and preserves advanced Markdow
   ).toBeDisabled();
 });
 
+test("searches note names and unsaved note text in the current folder", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  await page
+    .getByRole("button", { name: "New note", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Note path").fill("Shopping list");
+  await page.getByRole("button", { name: "Create note", exact: true }).click();
+  const editor = page.getByRole("textbox", { name: "Note content" });
+  await editor.click();
+  await page.keyboard.type("Buy bread and qa-unicorn-marker today.");
+  const search = page.getByLabel("Search this folder");
+  const shopping = page.locator(".file-row", { hasText: "Shopping list.md" });
+  const readme = page.locator(".file-row", { hasText: "README.md" });
+  const empty = page.getByText("No matching notes or folders.");
+
+  await search.fill("qa-unicorn-marker");
+  await expect(shopping).toBeVisible();
+  await expect(shopping.locator("small")).toContainText("qa-unicorn-marker");
+  await expect(readme).toHaveCount(0);
+  await search.fill("QA-UNICORN-MARKER");
+  await expect(shopping).toBeVisible();
+  await expect(shopping.locator("small")).toContainText("qa-unicorn-marker");
+  await expect(readme).toHaveCount(0);
+
+  await search.fill("start writing");
+  await expect(readme).toBeVisible();
+  await expect(readme.locator("small")).toContainText("Start writing here.");
+  await expect(shopping).toHaveCount(0);
+
+  await search.fill("READ");
+  await expect(readme).toBeVisible();
+  await expect(readme.locator("small")).toHaveText(/^A place for ideas/);
+  await search.fill("ping li");
+  await expect(shopping).toBeVisible();
+  await expect(readme).toHaveCount(0);
+
+  await search.fill("Advanced");
+  await expect(empty).toBeVisible();
+  await expect(page.locator(".file-row")).toHaveCount(0);
+  await search.fill("absent");
+  await expect(empty).toBeVisible();
+  await search.fill("");
+  await expect(shopping).toBeVisible();
+  await expect(readme).toBeVisible();
+});
+
 test("keeps Write after adding a divider to a blank note", async ({ page }) => {
   await mockGitHub(page);
   await addRepository(page);
@@ -2295,6 +2345,45 @@ test("a clean working copy says GitHub was not checked instead of up to date", a
     "Your working copy has no uncommitted changes. GitNote has not checked GitHub for newer commits on drafts.",
   );
   await expect(pane).not.toContainText(/up to date/i);
+});
+
+test("explains offline why Commit and sync is disabled and recovers online", async ({
+  page,
+  context,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  await setRepositoryToken(page);
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await page.getByLabel("Markdown source").fill("# Offline edit\n");
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+  const notice =
+    "You’re offline. Your changes are saved on this device and can be synced when the connection returns.";
+  const sync = page.getByRole("button", { name: "Sync changes", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Sync changes" });
+  const commit = dialog.getByRole("button", { name: "Commit and sync" });
+  const status = dialog.locator("form [role=status]");
+
+  await context.setOffline(true);
+  await expect(sync).toBeEnabled();
+  await sync.click();
+  await expect(dialog.getByText(notice)).toBeVisible();
+  await expect(commit).toBeDisabled();
+  await expect(commit).toHaveAccessibleDescription(notice);
+
+  await context.setOffline(false);
+  await expect(dialog.getByText(notice)).toHaveCount(0);
+  await expect(status).toBeEmpty();
+  await expect(commit).toBeEnabled();
+  await expect(commit).not.toHaveAttribute("aria-describedby");
+
+  const region = await status.elementHandle();
+  await context.setOffline(true);
+  await expect(status.getByText(notice)).toBeVisible();
+  expect(await region!.evaluate((element) => element.isConnected)).toBe(true);
+  expect(await region!.textContent()).toBe(notice);
+  await expect(commit).toBeDisabled();
 });
 
 test("offers no account connection or repository discovery", async ({

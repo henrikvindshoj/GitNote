@@ -6,6 +6,8 @@ import {
   changes,
   deleteNote,
   moveNote,
+  noteMatchesQuery,
+  notePreview,
   pendingDeletions,
   repositoryAddress,
   requiresSource,
@@ -115,6 +117,60 @@ describe("repository addresses and paths", () => {
     expect(changes(fixture)).toHaveLength(0);
   });
 });
+
+describe("folder search", () => {
+  const note = {
+    path: "ideas/Groceries.md",
+    content: "# Shopping\n\nBuy oat milk and qa-unicorn-marker bread.\n",
+    base: null,
+  };
+  it("matches text in the note body", () =>
+    expect(noteMatchesQuery(note, "oat milk")).toBe(true));
+  it("matches the body in a different case", () =>
+    expect(noteMatchesQuery(note, "QA-UNICORN-MARKER")).toBe(true));
+  it.each(["Groceries", "grocer", "GROCERIES.MD"])(
+    "matches the file name %s",
+    (query) => expect(noteMatchesQuery(note, query)).toBe(true),
+  );
+  it("misses when neither name nor body contains the query", () =>
+    expect(noteMatchesQuery(note, "absent")).toBe(false));
+  it("matches every note with an empty query", () =>
+    expect(noteMatchesQuery({ ...note, content: "" }, "")).toBe(true));
+  it("keeps the start-of-note preview for an empty query or a name match", () => {
+    expect(notePreview(note, "")).toBe(
+      "Shopping\n\nBuy oat milk and qa-unicorn-marker bread.",
+    );
+    expect(notePreview(note, "grocer")).toBe(notePreview(note, ""));
+    expect(notePreview({ ...note, content: "" }, "groceries")).toBe(
+      "A fresh page, ready for you.",
+    );
+  });
+  it("shows the text around a body-only match as written", () =>
+    expect(notePreview(note, "QA-UNICORN")).toBe(
+      "…at milk and qa-unicorn-marker bread. ",
+    ));
+  it("has no leading ellipsis when the match is near the start", () =>
+    expect(notePreview(note, "shopping")).toBe(
+      "# Shopping Buy oat milk and qa-unicorn-marker bread. ",
+    ));
+  it("shortens the lead-in so a long match stays near the start", () => {
+    const query = "a-rather-long-search-phrase";
+    const content = `${"intro ".repeat(20)}${query} and more`;
+    expect(notePreview({ ...note, content }, "rather-long-search")).toBe(
+      "…o a-rather-long-search-phrase and more",
+    );
+    expect(notePreview({ ...note, content }, query)).toBe(`…${query} and more`);
+  });
+  it("cuts a match deep in a long body on both sides and collapses whitespace", () => {
+    const content = `${"intro ".repeat(20)}the\n\n  marker_text${" tail".repeat(20)}`;
+    const preview = notePreview({ ...note, content }, "MARKER_TEXT");
+    expect(preview).toMatch(/^…/);
+    expect(preview).toMatch(/…$/);
+    expect(preview).toContain("tro the marker_text tail");
+    expect(preview).not.toMatch(/\s{2}|\n/);
+  });
+});
+
 describe("note deletion", () => {
   const synced: Workspace = {
     ...fixture,
