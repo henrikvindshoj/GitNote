@@ -327,6 +327,27 @@ describe("source mode", () => {
     expect(requiresSource(value)).toBe(true),
   );
   it.each([
+    "---\ntitle: Hello\n...\n",
+    '+++\ntitle = "Hello"\n+++\n',
+    "\ufeff---\ntitle: Hello\n---\n",
+    "---\r\ntitle: Hello\r\n---\r\n",
+    "---\ntitle: Hello\n---",
+    "---\n\nText\n\n---\n",
+  ])("uses source for closed front matter: %j", (value) =>
+    expect(requiresSource(value)).toBe(true),
+  );
+  it.each([
+    "---",
+    "---\n",
+    "---\n\n",
+    "---\n\nOrdinary text\n",
+    "---\r\n\r\nOrdinary text\r\n",
+    "\ufeff---\n\nText\n",
+    "+++\n\nText\n",
+  ])("allows a leading divider without a closing delimiter: %j", (value) =>
+    expect(requiresSource(value)).toBe(false),
+  );
+  it.each([
     '![a](b.png "title")',
     "![a][ref]",
     "[![a](b.png)](https://x)",
