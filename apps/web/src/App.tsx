@@ -1866,7 +1866,7 @@ export default function App() {
                 “Update notes” and the author above. It never overwrites remote
                 changes.
               </p>
-              <div className="dialog-actions">
+              <div className="dialog-actions sync-actions">
                 <button
                   type="button"
                   className="secondary"
