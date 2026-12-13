@@ -927,6 +927,9 @@ dialog {
 .link-form input {
   flex: 1;
 }
+.link-form .alert {
+  flex-basis: 100%;
+}
 .changes-pane {
   padding: 36px;
   flex: 1;

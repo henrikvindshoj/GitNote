@@ -516,6 +516,33 @@ describe("source mode", () => {
   ])("allows simple images in Write: %s", (value) =>
     expect(requiresSource(value)).toBe(false),
   );
+  it.each([
+    "See <https://example.com> for details.",
+    "<http://example.com>",
+    "<HTTPS://EXAMPLE.COM>",
+    "<https://example.com/path/to-page.html?q=1#frag>",
+    "Two <https://a.example> and <https://b.example/x>",
+    "[example](https://example.com) and <https://example.com>",
+  ])("allows http autolinks in Write: %s", (value) =>
+    expect(requiresSource(value)).toBe(false),
+  );
+  it.each([
+    "<https://example.com> <b>x</b>",
+    "<!-- note --> <https://example.com>",
+    '<a href="https://x">x</a>',
+    "<javascript:alert(1)>",
+    "<ftp://host>",
+    "<mailto:name@example.com>",
+    "<name@example.com>",
+    "<https://>",
+    "<https://exa mple.com>",
+    "<https://example.com/a_b>",
+    "<https://example.com/?a=1&b=2>",
+    "<https://example.com/~me>",
+    "<https://example.com/ø>",
+  ])("uses source for other angle brackets: %s", (value) =>
+    expect(requiresSource(value)).toBe(true),
+  );
   it("allows common rich Markdown", () =>
     expect(
       requiresSource(

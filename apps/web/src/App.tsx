@@ -1153,6 +1153,19 @@ export default function App() {
                           setNewPath(note.path);
                         }}
                         onDelete={() => openModal("delete")}
+                        onOpenLink={(path) => {
+                          if (
+                            path &&
+                            workspace.notes.some((n) => n.path === path)
+                          ) {
+                            setDirectory(parentPath(path));
+                            setQuery("");
+                            setNotePath(path);
+                          } else
+                            setError(
+                              "That note could not be found in this working copy.",
+                            );
+                        }}
                       />
                     </>
                   ) : (
