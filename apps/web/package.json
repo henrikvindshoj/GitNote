@@ -16,13 +16,13 @@
     "format:check": "prettier --check src tests public *.ts *.json *.html"
   },
   "dependencies": {
-    "@tiptap/extension-image": "^3.35.1",
-    "@tiptap/extension-paragraph": "^3.35.1",
-    "@tiptap/markdown": "^3.35.1",
-    "@tiptap/pm": "^3.35.1",
-    "@tiptap/react": "^3.35.1",
-    "@tiptap/starter-kit": "^3.35.1",
-    "lucide-react": "^1.87.0",
+    "@tiptap/extension-image": "^3.35.2",
+    "@tiptap/extension-paragraph": "^3.35.2",
+    "@tiptap/markdown": "^3.35.2",
+    "@tiptap/pm": "^3.35.2",
+    "@tiptap/react": "^3.35.2",
+    "@tiptap/starter-kit": "^3.35.2",
+    "lucide-react": "^1.89.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -32,10 +32,10 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "fake-indexeddb": "^6.2.8",
-    "prettier": "^3.10.1",
+    "fake-indexeddb": "^6.2.9",
+    "prettier": "^3.10.2",
     "typescript": "~7.0.2",
-    "vite": "^8.4.1",
+    "vite": "^8.4.2",
     "vitest": "^5.1.2"
   }
 }
