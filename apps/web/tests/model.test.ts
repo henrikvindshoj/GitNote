@@ -6,10 +6,12 @@ import {
   changes,
   deleteNote,
   discardNote,
+  isEmptyDirectory,
   moveNote,
   noteMatchesQuery,
   notePreview,
   pendingDeletions,
+  removeDirectory,
   repositoryAddress,
   requiresSource,
   restoreNote,
@@ -290,6 +292,89 @@ describe("discarding an edit", () => {
   it("rejects unknown paths and never-synced notes", () => {
     expect(() => discardNote(synced, "missing.md")).toThrow("does not exist");
     expect(() => discardNote(synced, "ideas/new.md")).toThrow("never synced");
+  });
+});
+describe("empty folder deletion", () => {
+  const empty: Workspace = {
+    ...fixture,
+    directories: ["a", "a/b", "docs", "docs-old"],
+    notes: [
+      ...fixture.notes,
+      { path: "docs-old/a.md", content: "Old", base: null },
+    ],
+    images: [image],
+    deletions: [{ path: "gone/a.md", base: "A" }],
+  };
+  const tree = (path: string) => ({
+    path,
+    mode: "100644",
+    type: "blob",
+    sha: "blob3",
+  });
+  it("finds a folder with nothing under it empty", () => {
+    expect(isEmptyDirectory(empty, "docs")).toBe(true);
+    expect(isEmptyDirectory(empty, "a/b")).toBe(true);
+  });
+  it("finds a folder with a note, subfolder, image or pending deletion non-empty", () => {
+    expect(isEmptyDirectory(empty, "docs-old")).toBe(false);
+    expect(isEmptyDirectory(empty, "a")).toBe(false);
+    expect(isEmptyDirectory(empty, "images")).toBe(false);
+    expect(
+      isEmptyDirectory(
+        { ...empty, images: [{ ...image, path: "docs/b.png", synced: true }] },
+        "docs",
+      ),
+    ).toBe(false);
+    expect(isEmptyDirectory(empty, "gone")).toBe(false);
+  });
+  it("counts non-Markdown and hidden repository files", () => {
+    expect(
+      isEmptyDirectory(
+        { ...empty, entries: [...empty.entries, tree("docs/data.csv")] },
+        "docs",
+      ),
+    ).toBe(false);
+    expect(
+      isEmptyDirectory(
+        { ...empty, entries: [...empty.entries, tree("docs/.gitkeep")] },
+        "docs",
+      ),
+    ).toBe(false);
+  });
+  it("ignores siblings that only share the name prefix", () => {
+    expect(isEmptyDirectory(empty, "docs")).toBe(true);
+    expect(
+      isEmptyDirectory(
+        { ...empty, entries: [...empty.entries, tree("docs-old/b.csv")] },
+        "docs",
+      ),
+    ).toBe(true);
+  });
+  it("removes only the empty folder and keeps its parent", () => {
+    const next = removeDirectory(empty, "a/b");
+    expect(next.directories).toEqual(["a", "docs", "docs-old"]);
+    expect(next.notes).toBe(empty.notes);
+    expect(next.entries).toBe(empty.entries);
+    expect(next.images).toBe(empty.images);
+    expect(next.deletions).toBe(empty.deletions);
+    expect(empty.directories).toHaveLength(4);
+  });
+  it("rejects unknown and non-empty folders", () => {
+    expect(() => removeDirectory(empty, "missing")).toThrow(
+      "That folder does not exist.",
+    );
+    expect(() => removeDirectory(empty, "a")).toThrow(
+      "Only empty folders can be deleted.",
+    );
+    expect(() => removeDirectory(empty, "docs-old")).toThrow(
+      "Only empty folders can be deleted.",
+    );
+  });
+  it("lets a deleted folder be created again", () => {
+    const created = addPath(fixture, "scratch", true);
+    const removed = removeDirectory(created, "scratch");
+    expect(removed.directories).toEqual([]);
+    expect(addPath(removed, "scratch", true).directories).toEqual(["scratch"]);
   });
 });
 describe("moving a note", () => {

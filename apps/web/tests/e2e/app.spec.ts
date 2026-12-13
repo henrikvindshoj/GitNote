@@ -412,6 +412,57 @@ test("creates nested notes and folders, searches, and preserves advanced Markdow
   ).toBeDisabled();
 });
 
+test("deletes only empty folders and lets them be created again", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  const heading = page.locator(".folder-heading span");
+  const deleteFolder = page.getByRole("button", { name: "Delete folder" });
+  const folderRow = (name: string) =>
+    page.locator(".folder-row").filter({ hasText: name });
+  const createFolder = async (path: string) => {
+    await page.getByRole("button", { name: "New folder", exact: true }).click();
+    await page.getByLabel("Folder path").fill(path);
+    await page.getByRole("button", { name: "Create folder" }).click();
+  };
+  await expect(heading).toHaveText("All notes");
+  await expect(deleteFolder).toHaveCount(0);
+  await folderRow("ideas").click();
+  await expect(heading).toHaveText("ideas");
+  await expect(page.getByRole("button", { name: /advanced.md/ })).toBeVisible();
+  await expect(deleteFolder).toHaveCount(0);
+  await page.getByRole("button", { name: "Parent folder" }).click();
+
+  await createFolder("scratch");
+  await folderRow("scratch").click();
+  await expect(heading).toHaveText("scratch");
+  await deleteFolder.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(heading).toHaveText("All notes");
+  await expect(folderRow("scratch")).toHaveCount(0);
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+  await page.reload();
+  await expect(folderRow("ideas")).toBeVisible();
+  await expect(folderRow("scratch")).toHaveCount(0);
+
+  await createFolder("scratch");
+  await expect(page.getByText("That path already exists.")).toHaveCount(0);
+  await expect(folderRow("scratch")).toBeVisible();
+
+  await createFolder("outer/inner");
+  await folderRow("outer").click();
+  await expect(heading).toHaveText("outer");
+  await expect(deleteFolder).toHaveCount(0);
+  await folderRow("inner").click();
+  await expect(heading).toHaveText("inner");
+  await deleteFolder.click();
+  await expect(heading).toHaveText("outer");
+  await expect(folderRow("inner")).toHaveCount(0);
+  await expect(deleteFolder).toBeVisible();
+  await expect(deleteFolder).toBeEnabled();
+});
+
 test("searches note names and unsaved note text in the current folder", async ({
   page,
 }) => {
@@ -656,7 +707,7 @@ test("deletes, restores and syncs note deletions", async ({ page }) => {
     "rgba(0, 0, 0, 0)",
   );
   await change.getByRole("button", { name: "Restore README.md" }).click();
-  await expect(page.getByText("Everything is up to date.")).toBeVisible();
+  await expect(page.getByText("No local changes.")).toBeVisible();
   await expect(badge).toHaveCount(0);
   await page.getByRole("button", { name: /^Notes \d/ }).click();
   await readme.click();
@@ -696,7 +747,7 @@ test("deletes, restores and syncs note deletions", async ({ page }) => {
   });
   expect(writes[2].body).toEqual({ sha: "newcommit123", force: false });
   await changesTab.click();
-  await expect(page.getByText("Everything is up to date.")).toBeVisible();
+  await expect(page.getByText("No local changes.")).toBeVisible();
 
   await page.getByRole("button", { name: /^Notes \d/ }).click();
   await page
@@ -1037,7 +1088,7 @@ test("pastes images in Source and Write, keeps them offline, and syncs them as b
   await expect(page.getByRole("button", { name: /^Changes/ })).toContainText(
     "0",
   );
-  await expect(page.getByText("Everything is up to date.")).toBeVisible();
+  await expect(page.getByText("No local changes.")).toBeVisible();
   await page.getByRole("button", { name: /^Notes/ }).click();
   await page.getByRole("button", { name: /today.md/ }).click();
   await expect(image).toHaveAttribute("src", /^blob:/);
@@ -1069,7 +1120,7 @@ test("refuses to paste files that are not supported images", async ({
     page.locator(".folder-row").filter({ hasText: /^images/ }),
   ).toHaveCount(0);
   await page.getByRole("button", { name: /^Changes/ }).click();
-  await expect(page.getByText("Everything is up to date.")).toBeVisible();
+  await expect(page.getByText("No local changes.")).toBeVisible();
 });
 
 test("pastes copied text normally when the clipboard also carries an image", async ({
@@ -1153,7 +1204,7 @@ test("discards an unsynced edit from Changes", async ({ page }) => {
   await dialog.getByRole("button", { name: "Discard changes" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(change).toHaveCount(0);
-  await expect(page.getByText("Everything is up to date.")).toBeVisible();
+  await expect(page.getByText("No local changes.")).toBeVisible();
   await expect(changesTab).toHaveText("Changes 0");
   await expect(syncCount).toHaveCount(0);
   await expect(badge).toHaveCount(0);
@@ -1828,7 +1879,7 @@ test("loads an image from the repository once, keeps it offline, and never lists
   await expect(images).toHaveCount(2);
 
   await page.getByRole("button", { name: "Changes 0", exact: true }).click();
-  await expect(page.getByText("Everything is up to date.")).toBeVisible();
+  await expect(page.getByText("No local changes.")).toBeVisible();
   await expect(page.locator(".sidebar")).not.toContainText("image.png");
   await expect(
     page.getByRole("button", { name: "Sync changes", exact: true }),
@@ -2461,8 +2512,9 @@ test("opens Sync changes with nothing to commit, online and offline", async ({
     await expect(sync).toBeEnabled();
     await sync.click();
     await expect(dialog).toContainText(
-      "Everything is up to date. There is nothing to commit.",
+      "No local changes. There is nothing to commit.",
     );
+    await expect(dialog).not.toContainText(/up to date/i);
     await expect(dialog).not.toContainText("Create one commit");
     await expect(
       dialog.getByRole("button", { name: "Commit and sync" }),
@@ -2473,6 +2525,22 @@ test("opens Sync changes with nothing to commit, online and offline", async ({
     await dialog.getByRole("button", { name: "Close dialog" }).click();
     await expect(dialog).toHaveCount(0);
   }
+});
+
+test("a clean working copy says GitHub was not checked instead of up to date", async ({
+  page,
+}) => {
+  await mockGitHub(page, false, "writer/notes", "drafts");
+  await addRepository(page);
+  await page.getByRole("button", { name: "Changes 0", exact: true }).click();
+  const pane = page.locator(".changes-pane");
+  await expect(
+    pane.getByRole("heading", { name: "No local changes.", exact: true }),
+  ).toBeVisible();
+  await expect(pane).toContainText(
+    "Your working copy has no uncommitted changes. GitNote has not checked GitHub for newer commits on drafts.",
+  );
+  await expect(pane).not.toContainText(/up to date/i);
 });
 
 test("explains offline why Commit and sync is disabled and recovers online", async ({
@@ -3555,7 +3623,7 @@ test("lists and restores a pending deletion after an offline reload", async ({
   await expect(change.locator("summary")).toContainText("Deleted");
   await change.locator("summary").click();
   await change.getByRole("button", { name: "Restore README.md" }).click();
-  await expect(page.getByText("Everything is up to date.")).toBeVisible();
+  await expect(page.getByText("No local changes.")).toBeVisible();
   await page.getByRole("button", { name: /^Notes \d/ }).click();
   await page.getByRole("button", { name: /README.md/ }).click();
   await expect(
