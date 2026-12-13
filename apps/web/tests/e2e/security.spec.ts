@@ -112,6 +112,84 @@ test("a relative image with no stored file loads nothing", async ({ page }) => {
   expect(requests.filter((url) => url.includes("/images/"))).toEqual([]);
 });
 
+test("a relative note link never navigates the browser", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("gitnote-web", 1);
+      request.onupgradeneeded = () =>
+        request.result.createObjectStore("workspaces", { keyPath: "id" });
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("workspaces", "readwrite");
+      const content =
+        "[sibling](Other%20note.md) [up](../../escape.md) [root](/root.md)\n";
+      tx.objectStore("workspaces").put({
+        id: "security-fixture",
+        fullName: "test/security",
+        branch: "main",
+        head: "fixture",
+        tree: "fixture",
+        entries: [],
+        notes: [{ path: "payload.md", content, base: content }],
+        directories: [],
+        updatedAt: new Date().toISOString(),
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  });
+  await page.reload();
+  await page.getByRole("button", { name: /payload.md/ }).click();
+  await expect(page.locator(".tiptap a")).toHaveCount(3);
+  const url = page.url();
+  const opened: string[] = [];
+  const navigations: string[] = [];
+  const requests: string[] = [];
+  context.on("page", (other) => opened.push(other.url()));
+  page.on("framenavigated", (frame) => navigations.push(frame.url()));
+  page.on("request", (request) => requests.push(request.url()));
+  const clickLinks = async () => {
+    for (const name of ["sibling", "up", "root"]) {
+      const link = page.locator(".tiptap a", { hasText: name });
+      await link.click();
+      await link.click({ button: "middle" });
+      await link.click({ modifiers: ["ControlOrMeta"] });
+      await link.click({ modifiers: ["Shift"] });
+    }
+  };
+  await clickLinks();
+  await page.locator(".tiptap a", { hasText: "up" }).click();
+  await page.getByRole("button", { name: "Open linked note" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "That note could not be found in this working copy.",
+  );
+  // A read-only editor leaves links to the browser, as while the app is busy.
+  await page
+    .locator(".tiptap")
+    .evaluate((dom) =>
+      (
+        dom as unknown as { editor: { setEditable: (on: boolean) => void } }
+      ).editor.setEditable(false),
+    );
+  await expect(page.locator(".tiptap")).toHaveAttribute(
+    "contenteditable",
+    "false",
+  );
+  await clickLinks();
+  await page.waitForLoadState("networkidle");
+  expect(opened).toEqual([]);
+  expect(navigations).toEqual([]);
+  expect(requests).toEqual([]);
+  expect(page.url()).toBe(url);
+});
+
 test("production preview enforces headers and blocks executable inline content", async ({
   page,
   request,
