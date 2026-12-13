@@ -437,6 +437,101 @@ test("keeps Write after adding a divider to a blank note", async ({ page }) => {
   await expect(page.getByLabel("Markdown source")).toHaveValue(/^---/);
 });
 
+async function createSourceNote(page: Page, path: string, content: string) {
+  await mockGitHub(page);
+  await addRepository(page);
+  await page
+    .getByRole("button", { name: "New note", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Note path").fill(path);
+  await page.getByRole("button", { name: "Create note", exact: true }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await page.getByLabel("Markdown source").fill(content);
+}
+
+test("opens an http autolink in Write and keeps its form", async ({ page }) => {
+  await createSourceNote(
+    page,
+    "autolink",
+    "See <https://example.com> for details.",
+  );
+  const write = page.getByRole("button", { name: "Write", exact: true });
+  await expect(write).toBeEnabled();
+  await write.click();
+  await expect(write).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".source-notice")).toHaveCount(0);
+  const link = page.locator('.tiptap a[href="https://example.com"]');
+  await expect(link).toHaveText("https://example.com");
+  expect(
+    await link.evaluate((element) => element.getAttributeNames().sort()),
+  ).toEqual(["href", "rel", "target"]);
+
+  const address = page.url();
+  let popups = 0;
+  page.on("popup", () => popups++);
+  await link.click();
+  await page.waitForTimeout(300);
+  expect(page.url()).toBe(address);
+  expect(popups).toBe(0);
+
+  await page.locator(".tiptap p").click({ position: { x: 2, y: 2 } });
+  await page.keyboard.press("End");
+  await page.keyboard.type(" More.");
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  const source = page.getByLabel("Markdown source");
+  await expect(source).toHaveValue(
+    /^See <https:\/\/example\.com> for details\. More\.\n?$/,
+  );
+
+  await write.click();
+  await link.click();
+  await page.getByRole("button", { name: "Insert link", exact: true }).click();
+  const url = page.getByLabel("Link URL");
+  await expect(url).toHaveValue("https://example.com");
+  await url.fill("https://example.org");
+  await page.getByRole("button", { name: "Apply link", exact: true }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(source).toHaveValue(
+    /^See \[https:\/\/example\.com\]\(https:\/\/example\.org\) for details\. More\.\n?$/,
+  );
+});
+
+test("keeps a regular link and an autolink in their own forms", async ({
+  page,
+}) => {
+  await createSourceNote(
+    page,
+    "links",
+    "[example](https://example.com) and <https://example.com>",
+  );
+  await page.getByRole("button", { name: "Write", exact: true }).click();
+  await expect(page.locator(".tiptap a")).toHaveCount(2);
+  await page.locator(".tiptap p").click({ position: { x: 2, y: 2 } });
+  await page.keyboard.press("End");
+  await page.keyboard.type(" More.");
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(page.getByLabel("Markdown source")).toHaveValue(
+    /^\[example\]\(https:\/\/example\.com\) and <https:\/\/example\.com> More\.\n?$/,
+  );
+});
+
+test("writes a formatted autolink as a regular link", async ({ page }) => {
+  await createSourceNote(
+    page,
+    "bold-link",
+    "Intro\n\n**<https://example.com>**",
+  );
+  await page.getByRole("button", { name: "Write", exact: true }).click();
+  await page.locator(".tiptap p", { hasText: "Intro" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" more");
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(page.getByLabel("Markdown source")).toHaveValue(
+    /^Intro more\n\n\[\*\*https:\/\/example\.com\*\*\]\(https:\/\/example\.com\)\n?$/,
+  );
+});
+
 test("deletes, restores and syncs note deletions", async ({ page }) => {
   const writes = await mockGitHub(page);
   await addRepository(page);

@@ -4,6 +4,7 @@ import {
   useEditor,
   useEditorState,
   type Editor,
+  type JSONContent,
 } from "@tiptap/react";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
@@ -11,6 +12,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import Image from "@tiptap/extension-image";
 import Paragraph from "@tiptap/extension-paragraph";
+import LinkMark from "@tiptap/extension-link";
 import {
   Bold,
   Italic,
@@ -26,7 +28,13 @@ import {
   Download,
   Trash2,
 } from "lucide-react";
-import { fileName, requiresSource, type LocalImage, type Note } from "./model";
+import {
+  fileName,
+  requiresSource,
+  writeAutolinkUrl,
+  type LocalImage,
+  type Note,
+} from "./model";
 import { imageWidth, resolveImagePath } from "./images";
 import { isRelativeLink, noteLinkHref, resolveNoteLink } from "./links";
 
@@ -71,6 +79,61 @@ const ImageParagraph = Paragraph.extend({
       : this.parent!(token, helpers);
   },
 });
+
+// A link read from <https://...> is written back in that form while its text is still its URL; every other link keeps Tiptap's [text](href).
+const AutolinkLink = LinkMark.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      angleBrackets: {
+        default: false,
+        rendered: false,
+        parseHTML: () => false,
+      },
+    };
+  },
+  parseMarkdown(token, helpers) {
+    return helpers.applyMark("link", helpers.parseInline(token.tokens || []), {
+      href: token.href,
+      title: token.title || null,
+      angleBrackets: token.raw === `<${token.href}>`,
+    });
+  },
+  renderMarkdown(node, helpers, ctx) {
+    const href = node.attrs?.href ?? "";
+    return node.attrs?.angleBrackets &&
+      !node.attrs.title &&
+      ctx.meta?.markText === href &&
+      writeAutolinkUrl.test(href)
+      ? `<${helpers.renderChildren(node)}>`
+      : this.parent!(node, helpers, ctx);
+  },
+});
+
+// Formatting inside an autolink cannot sit between its angle brackets, so a link run that carries any other mark is written as [text](href).
+function plainAutolinks(node: JSONContent): JSONContent {
+  if (!node.content) return node;
+  const content = node.content.map(plainAutolinks);
+  const linked = (child?: JSONContent) =>
+    child?.type === "text" && !!child.marks?.some((m) => m.type === "link");
+  for (let start = 0; start < content.length; start++) {
+    if (!linked(content[start])) continue;
+    let end = start;
+    while (linked(content[end + 1])) end++;
+    if (content.slice(start, end + 1).some((child) => child.marks!.length > 1))
+      for (let index = start; index <= end; index++)
+        content[index] = {
+          ...content[index],
+          marks: content[index].marks!.map((mark) =>
+            mark.type === "link"
+              ? { ...mark, attrs: { ...mark.attrs, angleBrackets: false } }
+              : mark,
+          ),
+        };
+    start = end;
+  }
+  return { ...node, content };
+}
 
 // A transaction with this meta redraws every image node view, so a placeholder becomes an image once its bytes are stored, without touching the document or its history.
 const imageRefresh = new PluginKey<boolean>("imageRefresh");
@@ -192,10 +255,14 @@ export default function NoteEditor({
     extensions: [
       StarterKit.configure({
         paragraph: false,
-        link: { openOnClick: false, protocols: ["https", "http", "mailto"] },
+        link: false,
       }),
       Markdown,
       ImageParagraph,
+      AutolinkLink.configure({
+        openOnClick: false,
+        protocols: ["https", "http", "mailto"],
+      }),
       Image.extend({
         addNodeView: () => (props) => {
           const src = String(props.node.attrs.src ?? "");
@@ -248,7 +315,8 @@ export default function NoteEditor({
         return true;
       },
     },
-    onUpdate: ({ editor }) => onChange(editor.getMarkdown()),
+    onUpdate: ({ editor }) =>
+      onChange(editor.markdown!.serialize(plainAutolinks(editor.getJSON()))),
   });
   editorRef.current = editor;
   const linkHref = useEditorState({
