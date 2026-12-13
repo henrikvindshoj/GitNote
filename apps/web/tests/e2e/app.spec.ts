@@ -1708,6 +1708,29 @@ test.describe("relative note links", () => {
     await expect(page.getByText("No uncommitted changes")).toBeVisible();
   });
 
+  test("opening a linked note clears an earlier not-found error", async ({
+    page,
+  }) => {
+    await openSibling(page, `[gone](missing.md)\n\n[note](${resumeHref})\n`);
+    const open = page.getByRole("button", { name: "Open linked note" });
+    const alert = page.getByRole("alert");
+    const notFound = "That note could not be found in this working copy.";
+    await page.locator(".tiptap a", { hasText: "gone" }).click();
+    await open.click();
+    await expect(alert).toContainText(notFound);
+    await expect(page.locator(".editor-heading .muted")).toHaveText(sibling);
+
+    await page.locator(".tiptap a", { hasText: "gone" }).click();
+    await open.click();
+    await expect(alert).toContainText(notFound);
+    await expect(page.locator(".editor-heading .muted")).toHaveText(sibling);
+
+    await page.locator(".tiptap a", { hasText: "note" }).click();
+    await open.click();
+    await expect(page.locator(".editor-heading .muted")).toHaveText(resume);
+    await expect(alert).toHaveCount(0);
+  });
+
   test("clicking a relative link never navigates or opens a page", async ({
     page,
     context,
