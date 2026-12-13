@@ -1787,6 +1787,26 @@ test.describe("relative note links", () => {
     await expect(page.locator(".editor-heading .muted")).toHaveText(resume);
   });
 
+  test("the link dialog keeps a pasted percent-encoded path", async ({
+    page,
+  }) => {
+    await openSibling(page, "Read this next\n");
+    await page.locator(".tiptap p").click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Shift+Home");
+    await page.getByRole("button", { name: "Insert link" }).click();
+    await page.getByLabel("Link URL").fill(resumeHref);
+    await page.getByRole("button", { name: "Apply link" }).click();
+    await page.getByRole("button", { name: "Source", exact: true }).click();
+    await expect(page.getByLabel("Markdown source")).toHaveValue(
+      `[Read this next](${resumeHref})`,
+    );
+    await page.getByRole("button", { name: "Write", exact: true }).click();
+    await page.locator(".tiptap a").click();
+    await page.getByRole("button", { name: "Open linked note" }).click();
+    await expect(page.locator(".editor-heading .muted")).toHaveText(resume);
+  });
+
   test("the link dialog still saves web and mail addresses unchanged", async ({
     page,
   }) => {
@@ -1828,6 +1848,8 @@ test.describe("relative note links", () => {
       "a\\b.md",
       "../../outside.md",
       "photo.png",
+      "%2E%2E/%2E%2E/outside.md",
+      "a%2F..%2F..%2Fb.md",
     ]) {
       await input.fill(value);
       await expect(page.getByRole("alert")).toHaveCount(0);
