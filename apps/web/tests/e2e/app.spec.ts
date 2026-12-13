@@ -412,6 +412,57 @@ test("creates nested notes and folders, searches, and preserves advanced Markdow
   ).toBeDisabled();
 });
 
+test("deletes only empty folders and lets them be created again", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  const heading = page.locator(".folder-heading span");
+  const deleteFolder = page.getByRole("button", { name: "Delete folder" });
+  const folderRow = (name: string) =>
+    page.locator(".folder-row").filter({ hasText: name });
+  const createFolder = async (path: string) => {
+    await page.getByRole("button", { name: "New folder", exact: true }).click();
+    await page.getByLabel("Folder path").fill(path);
+    await page.getByRole("button", { name: "Create folder" }).click();
+  };
+  await expect(heading).toHaveText("All notes");
+  await expect(deleteFolder).toHaveCount(0);
+  await folderRow("ideas").click();
+  await expect(heading).toHaveText("ideas");
+  await expect(page.getByRole("button", { name: /advanced.md/ })).toBeVisible();
+  await expect(deleteFolder).toHaveCount(0);
+  await page.getByRole("button", { name: "Parent folder" }).click();
+
+  await createFolder("scratch");
+  await folderRow("scratch").click();
+  await expect(heading).toHaveText("scratch");
+  await deleteFolder.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(heading).toHaveText("All notes");
+  await expect(folderRow("scratch")).toHaveCount(0);
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+  await page.reload();
+  await expect(folderRow("ideas")).toBeVisible();
+  await expect(folderRow("scratch")).toHaveCount(0);
+
+  await createFolder("scratch");
+  await expect(page.getByText("That path already exists.")).toHaveCount(0);
+  await expect(folderRow("scratch")).toBeVisible();
+
+  await createFolder("outer/inner");
+  await folderRow("outer").click();
+  await expect(heading).toHaveText("outer");
+  await expect(deleteFolder).toHaveCount(0);
+  await folderRow("inner").click();
+  await expect(heading).toHaveText("inner");
+  await deleteFolder.click();
+  await expect(heading).toHaveText("outer");
+  await expect(folderRow("inner")).toHaveCount(0);
+  await expect(deleteFolder).toBeVisible();
+  await expect(deleteFolder).toBeEnabled();
+});
+
 test("keeps Write after adding a divider to a blank note", async ({ page }) => {
   await mockGitHub(page);
   await addRepository(page);
