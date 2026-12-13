@@ -37,6 +37,8 @@ import {
   deleteNote,
   fileName,
   moveNote,
+  noteMatchesQuery,
+  notePreview,
   parentPath,
   pendingDeletions,
   repositoryAddress,
@@ -734,9 +736,7 @@ export default function App() {
   }
   const localFiles =
     workspace?.notes.filter(
-      (n) =>
-        parentPath(n.path) === directory &&
-        fileName(n.path).toLowerCase().includes(query.toLowerCase()),
+      (n) => parentPath(n.path) === directory && noteMatchesQuery(n, query),
     ) ?? [];
   const localDirectories =
     workspace?.directories.filter(
@@ -1059,12 +1059,7 @@ export default function App() {
                         <FileText size={17} />
                         <span>
                           {fileName(file.path)}
-                          <small>
-                            {file.content
-                              .replace(/[#*_`>]/g, "")
-                              .trim()
-                              .slice(0, 60) || "A fresh page, ready for you."}
-                          </small>
+                          <small>{notePreview(file, query)}</small>
                         </span>
                         {file.content !== file.base && (
                           <span
