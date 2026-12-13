@@ -874,6 +874,102 @@ test("renames and moves a note and syncs the move", async ({ page }) => {
   });
   await expect(changesTab).toHaveText("Changes 0");
 });
+
+async function moveOpenNoteTo(page: Page, path: string) {
+  await page.getByRole("button", { name: "Rename or move" }).click();
+  const dialog = page.getByRole("dialog", { name: "Rename or move note" });
+  await dialog.getByLabel("Note path").fill(path);
+  await dialog.getByRole("button", { name: "Move note" }).click();
+  return dialog;
+}
+
+for (const mobile of [false, true]) {
+  test(`the file list follows a note moved to another folder${mobile ? " at 320 pixels" : ""}`, async ({
+    page,
+  }) => {
+    if (mobile) await page.setViewportSize({ width: 320, height: 700 });
+    await mockGitHub(page);
+    await addRepository(page);
+    const folderHeading = page.locator(".folder-heading span");
+    const search = page.getByLabel("Search this folder");
+    const pathHeading = page.locator(".editor-heading > span");
+    const row = (name: string) => page.locator(".file-row", { hasText: name });
+
+    await page.locator(".folder-row", { hasText: "ideas" }).click();
+    await expect(folderHeading).toHaveText("ideas");
+    await search.fill("advan");
+    await row("advanced.md").click();
+    await expect(pathHeading).toHaveText("ideas/advanced.md");
+
+    const dialog = await moveOpenNoteTo(page, "advanced.md");
+    await expect(dialog).toHaveCount(0);
+    await expect(pathHeading).toHaveText("advanced.md");
+    await expect(folderHeading).toHaveText("All notes");
+    await expect(search).toHaveValue("");
+    await expect(row("advanced.md")).toHaveClass(/active/);
+    await expect(row("README.md")).not.toHaveClass(/active/);
+    await expect(page.locator(".file-footer")).toHaveText(
+      "2 notes in this folder",
+    );
+    if (mobile) {
+      // Back to notes closes the note, so no row stays selected.
+      await page.getByRole("button", { name: "Back to notes" }).click();
+      await expect(folderHeading).toHaveText("All notes");
+      await expect(row("advanced.md")).toBeVisible();
+      await expect(row("README.md")).toBeVisible();
+      await row("advanced.md").click();
+    }
+
+    await moveOpenNoteTo(page, "archive/notes");
+    await expect(pathHeading).toHaveText("archive/notes.md");
+    await expect(folderHeading).toHaveText("archive");
+    await expect(row("notes.md")).toHaveClass(/active/);
+    await expect(page.locator(".file-footer")).toHaveText(
+      "1 notes in this folder",
+    );
+  });
+}
+
+test("a same-folder rename or a refused move keeps the file list's folder", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  const folderHeading = page.locator(".folder-heading span");
+  const search = page.getByLabel("Search this folder");
+  const pathHeading = page.locator(".editor-heading > span");
+  const row = (name: string) => page.locator(".file-row", { hasText: name });
+
+  await page.locator(".folder-row", { hasText: "ideas" }).click();
+  await row("advanced.md").click();
+  await search.fill("advan");
+
+  const dialog = await moveOpenNoteTo(page, "README.md");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "That path already exists.",
+  );
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(folderHeading).toHaveText("ideas");
+  await expect(search).toHaveValue("advan");
+  await expect(row("advanced.md")).toHaveClass(/active/);
+  await expect(pathHeading).toHaveText("ideas/advanced.md");
+
+  await page.getByRole("button", { name: "Rename or move" }).click();
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await expect(folderHeading).toHaveText("ideas");
+  await expect(search).toHaveValue("advan");
+  await expect(pathHeading).toHaveText("ideas/advanced.md");
+
+  await moveOpenNoteTo(page, "ideas/renamed.md");
+  await expect(dialog).toHaveCount(0);
+  await expect(pathHeading).toHaveText("ideas/renamed.md");
+  await expect(folderHeading).toHaveText("ideas");
+  await expect(search).toHaveValue("advan");
+  await expect(row("renamed.md")).toHaveClass(/active/);
+  await expect(row("advanced.md")).toHaveCount(0);
+});
+
 test("keeps a pending deletion when sync is refused", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockGitHub(page);
