@@ -1200,6 +1200,11 @@ export default function App() {
                               "That note could not be found in this working copy.",
                             );
                         }}
+                        hasNote={(path) =>
+                          !!latestWorkspaces.current
+                            .find((w) => w.id === workspace.id)
+                            ?.notes.some((n) => n.path === path)
+                        }
                       />
                     </>
                   ) : (

@@ -56,6 +56,7 @@ describe("note link resolution", () => {
 });
 
 describe("note link destinations", () => {
+  const none = () => false;
   it.each([
     [
       "Résumé Æble #1.md",
@@ -67,7 +68,7 @@ describe("note link destinations", () => {
     ["../Top note.markdown", "../Top%20note.markdown", "Top note.markdown"],
     ["./sub/Ø.md", "./sub/%C3%98.md", "nested/sub/Ø.md"],
   ])("saves %s as %s", (input, href, path) => {
-    expect(noteLinkHref(from, input)).toBe(href);
+    expect(noteLinkHref(from, input, none)).toBe(href);
     expect(resolveNoteLink(from, href)).toBe(path);
   });
   it.each([
@@ -85,5 +86,50 @@ describe("note link destinations", () => {
     "photo.png",
     "Other",
     "a//b.md",
-  ])("rejects %j", (input) => expect(noteLinkHref(from, input)).toBeNull());
+  ])("rejects %j", (input) =>
+    expect(noteLinkHref(from, input, none)).toBeNull(),
+  );
+  it.each([
+    [
+      "R%C3%A9sum%C3%A9%20%C3%86ble%20%231.md",
+      "R%C3%A9sum%C3%A9%20%C3%86ble%20%231.md",
+      "nested/Résumé Æble #1.md",
+    ],
+    ["Plan%20A.md", "Plan%20A.md", "nested/Plan A.md"],
+    ["100%.md", "100%25.md", "nested/100%.md"],
+    ["50%ZZ.md", "50%25ZZ.md", "nested/50%ZZ.md"],
+    [
+      "R%C3%A9sum%C3%A9 Æble (1).md",
+      "R%C3%A9sum%C3%A9%20%C3%86ble%20%281%29.md",
+      "nested/Résumé Æble (1).md",
+    ],
+    ["%41 #1.md", "%41%20%231.md", "nested/A #1.md"],
+    ["r%c3%a9.md", "r%c3%a9.md", "nested/ré.md"],
+    ["../Top%20note.md", "../Top%20note.md", "Top note.md"],
+  ])("keeps pasted %s as %s", (input, href, path) => {
+    expect(noteLinkHref(from, input, none)).toBe(href);
+    expect(resolveNoteLink(from, href)).toBe(path);
+  });
+  it("keeps a pasted path when the decoded note exists", () => {
+    const href = "R%C3%A9sum%C3%A9%20%C3%86ble%20%231.md";
+    const hasNote = (path: string) => path === "nested/Résumé Æble #1.md";
+    expect(noteLinkHref(from, href, hasNote)).toBe(href);
+  });
+  it("prefers a note with exactly the typed name", () => {
+    const hasNote = (path: string) => path === "nested/Plan%20A.md";
+    const href = noteLinkHref(from, "Plan%20A.md", hasNote);
+    expect(href).toBe("Plan%2520A.md");
+    expect(resolveNoteLink(from, href!)).toBe("nested/Plan%20A.md");
+  });
+  it.each([
+    "%2E%2E/%2E%2E/outside.md",
+    "a%2F..%2F..%2Fb.md",
+    "a%5Cb.md",
+    "%2Ehidden/x.md",
+    "photo%2Epng",
+    "%FF.md",
+    "javascript%3Aalert(1).md",
+  ])("rejects pasted %j", (input) =>
+    expect(noteLinkHref(from, input, none)).toBeNull(),
+  );
 });
