@@ -1,5 +1,11 @@
 import { readFile } from "node:fs/promises";
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import {
+  test,
+  expect,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 
 async function mockGitHub(
   page: Page,
@@ -2621,6 +2627,162 @@ test("keeps a legacy reused address hidden after offline removal and reload", as
   await expect(
     page.getByRole("textbox", { name: "Note content" }),
   ).toContainText("Pending in 2");
+});
+
+const newerReleaseMarker =
+  '<meta name="gitnote-test-release" content="newer" />';
+
+async function openControlledApp(page: Page) {
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "Add your first repository" }),
+  ).toBeEnabled();
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+}
+
+function shellCaches(page: Page) {
+  return page.evaluate(async () =>
+    Promise.all(
+      (await caches.keys()).map(async (name) => {
+        const cache = await caches.open(name);
+        const shell = await cache.match("/index.html");
+        return {
+          name,
+          html: shell ? await shell.text() : null,
+          urls: (await cache.keys()).map(
+            (request) => new URL(request.url).pathname,
+          ),
+        };
+      }),
+    ),
+  );
+}
+
+// Serves the built page as a newer release: it carries a marker and loads the
+// real entry script under a hashed name the original build does not have.
+async function routeNewerRelease(
+  page: Page,
+  context: BrowserContext,
+  abortNewAsset = false,
+) {
+  const origin = new URL(page.url()).origin;
+  const newAssetRequests: string[] = [];
+  await context.route(
+    (url) =>
+      url.origin === origin && ["/", "/index.html"].includes(url.pathname),
+    async (route) => {
+      const response = await route.fetch();
+      const html = (await response.text())
+        .replace(/\/assets\/(index-[^".]+)\.js/, "/assets/$1-newer.js")
+        .replace("<head>", `<head>${newerReleaseMarker}`);
+      await route.fulfill({ response, body: html });
+    },
+  );
+  await context.route(/\/assets\/index-[^/]+-newer\.js$/, async (route) => {
+    newAssetRequests.push(route.request().url());
+    if (abortNewAsset) return route.abort();
+    const response = await route.fetch({
+      url: route.request().url().replace("-newer.js", ".js"),
+    });
+    await route.fulfill({ response });
+  });
+  return newAssetRequests;
+}
+
+test("serves the newer release loaded online after an offline reload", async ({
+  page,
+  context,
+}) => {
+  await openControlledApp(page);
+  expect(await shellCaches(page)).toHaveLength(1);
+  await routeNewerRelease(page, context);
+  await page.reload();
+  await expect(page.locator('meta[name="gitnote-test-release"]')).toHaveCount(
+    1,
+  );
+  await expect(
+    page.getByRole("button", { name: "Add your first repository" }),
+  ).toBeEnabled();
+  await expect
+    .poll(async () =>
+      (await shellCaches(page)).map(({ html, urls }) => ({
+        newer: html?.includes(newerReleaseMarker),
+        newAsset: urls.some((url) => url.endsWith("-newer.js")),
+      })),
+    )
+    .toEqual([{ newer: true, newAsset: true }]);
+
+  await context.unrouteAll();
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator('meta[name="gitnote-test-release"]')).toHaveCount(
+    1,
+  );
+  await expect(
+    page.getByRole("button", { name: "Add your first repository" }),
+  ).toBeVisible();
+  await expect(page.getByText("Offline · keep writing")).toBeVisible();
+});
+
+test("keeps the previous offline copy when a release refresh fails", async ({
+  page,
+  context,
+}) => {
+  await openControlledApp(page);
+  const [original] = await shellCaches(page);
+  const newAssetRequests = await routeNewerRelease(page, context, true);
+  await page.reload();
+  await expect(page.locator('meta[name="gitnote-test-release"]')).toHaveCount(
+    1,
+  );
+  // The page and the worker's refresh each request the new asset once.
+  await expect.poll(() => newAssetRequests.length).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => shellCaches(page)).toEqual([original]);
+
+  await context.unrouteAll();
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText("Offline · keep writing")).toBeVisible();
+  await expect(page.locator('meta[name="gitnote-test-release"]')).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByRole("button", { name: "Add your first repository" }),
+  ).toBeVisible();
+});
+
+test("lists and restores a pending deletion after an offline reload", async ({
+  page,
+  context,
+}) => {
+  await mockGitHub(page);
+  await openControlledApp(page);
+  await downloadRepository(page);
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Delete note", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Delete note?" })
+    .getByRole("button", { name: "Delete note" })
+    .click();
+  const changesTab = page.getByRole("button", { name: /^Changes/ });
+  await expect(changesTab).toHaveText("Changes 1");
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText("Offline · keep writing")).toBeVisible();
+  await expect(changesTab).toHaveText("Changes 1");
+  await changesTab.click();
+  const change = page.locator("details", { hasText: "README.md" });
+  await expect(change.locator(".change-kind.deleted")).toHaveText("D");
+  await expect(change.locator("summary")).toContainText("Deleted");
+  await change.locator("summary").click();
+  await change.getByRole("button", { name: "Restore README.md" }).click();
+  await expect(page.getByText("Everything is up to date.")).toBeVisible();
+  await page.getByRole("button", { name: /^Notes \d/ }).click();
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Note content" }),
+  ).toContainText("A place for ideas");
 });
 
 test("preserves an exact .git repository name and its verified ID for its token", async ({
