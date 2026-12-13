@@ -912,11 +912,14 @@ for (const mobile of [false, true]) {
       "2 notes in this folder",
     );
     if (mobile) {
-      // Back to notes closes the note, so no row stays selected.
+      // Back to notes closes the note, so the moved note is listed but no
+      // row stays selected.
       await page.getByRole("button", { name: "Back to notes" }).click();
       await expect(folderHeading).toHaveText("All notes");
+      await expect(search).toHaveValue("");
       await expect(row("advanced.md")).toBeVisible();
       await expect(row("README.md")).toBeVisible();
+      await expect(page.locator(".file-row.active")).toHaveCount(0);
       await row("advanced.md").click();
     }
 
