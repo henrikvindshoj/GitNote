@@ -353,6 +353,11 @@ export default function App() {
   const discardTarget = workspace?.notes.find(
     (n) => n.path === discardPath && n.base !== null,
   );
+  // The discard target can disappear while its dialog is open, for example when the note is moved or deleted.
+  const discardGone = modal === "discard" && !discardTarget;
+  useEffect(() => {
+    if (discardGone) setModal(null);
+  }, [discardGone]);
   const dirty = workspace ? changes(workspace) : [];
   const pending = workspace ? pendingImages(workspace) : [];
   const deleted = workspace ? pendingDeletions(workspace) : [];
@@ -1359,7 +1364,7 @@ export default function App() {
           </>
         )}
       </main>
-      {modal && (
+      {modal && !discardGone && (
         <Dialog
           title={
             {
