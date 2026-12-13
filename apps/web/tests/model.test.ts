@@ -6,6 +6,9 @@ import {
   changes,
   deleteNote,
   isEmptyDirectory,
+  moveNote,
+  noteMatchesQuery,
+  notePreview,
   pendingDeletions,
   removeDirectory,
   repositoryAddress,
@@ -116,6 +119,60 @@ describe("repository addresses and paths", () => {
     expect(changes(fixture)).toHaveLength(0);
   });
 });
+
+describe("folder search", () => {
+  const note = {
+    path: "ideas/Groceries.md",
+    content: "# Shopping\n\nBuy oat milk and qa-unicorn-marker bread.\n",
+    base: null,
+  };
+  it("matches text in the note body", () =>
+    expect(noteMatchesQuery(note, "oat milk")).toBe(true));
+  it("matches the body in a different case", () =>
+    expect(noteMatchesQuery(note, "QA-UNICORN-MARKER")).toBe(true));
+  it.each(["Groceries", "grocer", "GROCERIES.MD"])(
+    "matches the file name %s",
+    (query) => expect(noteMatchesQuery(note, query)).toBe(true),
+  );
+  it("misses when neither name nor body contains the query", () =>
+    expect(noteMatchesQuery(note, "absent")).toBe(false));
+  it("matches every note with an empty query", () =>
+    expect(noteMatchesQuery({ ...note, content: "" }, "")).toBe(true));
+  it("keeps the start-of-note preview for an empty query or a name match", () => {
+    expect(notePreview(note, "")).toBe(
+      "Shopping\n\nBuy oat milk and qa-unicorn-marker bread.",
+    );
+    expect(notePreview(note, "grocer")).toBe(notePreview(note, ""));
+    expect(notePreview({ ...note, content: "" }, "groceries")).toBe(
+      "A fresh page, ready for you.",
+    );
+  });
+  it("shows the text around a body-only match as written", () =>
+    expect(notePreview(note, "QA-UNICORN")).toBe(
+      "…at milk and qa-unicorn-marker bread. ",
+    ));
+  it("has no leading ellipsis when the match is near the start", () =>
+    expect(notePreview(note, "shopping")).toBe(
+      "# Shopping Buy oat milk and qa-unicorn-marker bread. ",
+    ));
+  it("shortens the lead-in so a long match stays near the start", () => {
+    const query = "a-rather-long-search-phrase";
+    const content = `${"intro ".repeat(20)}${query} and more`;
+    expect(notePreview({ ...note, content }, "rather-long-search")).toBe(
+      "…o a-rather-long-search-phrase and more",
+    );
+    expect(notePreview({ ...note, content }, query)).toBe(`…${query} and more`);
+  });
+  it("cuts a match deep in a long body on both sides and collapses whitespace", () => {
+    const content = `${"intro ".repeat(20)}the\n\n  marker_text${" tail".repeat(20)}`;
+    const preview = notePreview({ ...note, content }, "MARKER_TEXT");
+    expect(preview).toMatch(/^…/);
+    expect(preview).toMatch(/…$/);
+    expect(preview).toContain("tro the marker_text tail");
+    expect(preview).not.toMatch(/\s{2}|\n/);
+  });
+});
+
 describe("note deletion", () => {
   const synced: Workspace = {
     ...fixture,
@@ -274,6 +331,149 @@ describe("empty folder deletion", () => {
     const removed = removeDirectory(created, "scratch");
     expect(removed.directories).toEqual([]);
     expect(addPath(removed, "scratch", true).directories).toEqual(["scratch"]);
+  });
+});
+describe("moving a note", () => {
+  const synced: Workspace = {
+    ...fixture,
+    entries: [
+      ...fixture.entries,
+      { path: "ideas", mode: "040000", type: "tree", sha: "tree2" },
+      { path: "ideas/a.md", mode: "100644", type: "blob", sha: "blob3" },
+    ],
+    notes: [
+      { path: "README.md", content: "# Hello\n", base: "# Hello\n" },
+      { path: "ideas/a.md", content: "Edited", base: "A" },
+      { path: "ideas/new.md", content: "Draft", base: null },
+    ],
+    directories: ["draft.md", "ideas"],
+    images: [image],
+  };
+  it("stages a synced note as a deletion plus a new note", () => {
+    const next = moveNote(synced, "README.md", "archive/readme");
+    expect(next.notes).toEqual([
+      { path: "archive/readme.md", content: "# Hello\n", base: null },
+      { path: "ideas/a.md", content: "Edited", base: "A" },
+      { path: "ideas/new.md", content: "Draft", base: null },
+    ]);
+    expect(pendingDeletions(next)).toEqual([
+      { path: "README.md", base: "# Hello\n" },
+    ]);
+    expect(next.directories).toEqual(["archive", "draft.md", "ideas"]);
+    expect(next.entries).toBe(synced.entries);
+    expect(synced.notes).toHaveLength(3);
+  });
+  it("only changes the path of a never-synced note", () => {
+    const next = moveNote(
+      { ...synced, directories: ["ideas"] },
+      "ideas/new.md",
+      " draft ",
+    );
+    expect(next.notes.map((n) => n.path)).toEqual([
+      "draft.md",
+      "ideas/a.md",
+      "README.md",
+    ]);
+    expect(next.notes.find((n) => n.path === "draft.md")).toEqual({
+      path: "draft.md",
+      content: "Draft",
+      base: null,
+    });
+    expect(pendingDeletions(next)).toEqual([]);
+    const legacy = moveNote(addPath(fixture, "new", false), "new.md", "b/c");
+    expect("deletions" in legacy).toBe(false);
+    expect(legacy.notes.map((n) => n.path)).toEqual(["b/c.md", "README.md"]);
+    expect(legacy.directories).toEqual(["b"]);
+  });
+  it("keeps unsynced edits", () => {
+    const next = moveNote(synced, "ideas/a.md", "ideas/b.markdown");
+    expect(next.notes.find((n) => n.path === "ideas/b.markdown")).toEqual({
+      path: "ideas/b.markdown",
+      content: "Edited",
+      base: null,
+    });
+    expect(pendingDeletions(next)).toEqual([{ path: "ideas/a.md", base: "A" }]);
+    expect(next.directories).toEqual(synced.directories);
+  });
+  it.each([
+    ["missing.md", "x", "That note does not exist."],
+    ["README.md", "README", "The note is already at that path."],
+    ["README.md", "README.md", "The note is already at that path."],
+    ["README.md", "ideas/a.md", "That path already exists."],
+    ["README.md", "ideas/new", "That path already exists."],
+    ["README.md", "draft.md", "That path already exists."],
+    ["README.md", "README.md/x", "A parent path is already a file."],
+    ["README.md", "image.png/x", "A parent path is already a file."],
+    ["README.md", "images/a.png/x", "A parent path is already a file."],
+    ["README.md", "ideas/new.md/x", "A parent path is already a file."],
+  ])("refuses moving %s to %s", (from, input, message) => {
+    const before = structuredClone(synced);
+    expect(() => moveNote(synced, from, input)).toThrow(message);
+    expect(synced).toEqual(before);
+  });
+  it("refuses a folder or another file at the destination", () => {
+    const before = structuredClone(synced);
+    const tree = {
+      ...synced,
+      entries: [
+        ...synced.entries,
+        { path: "docs.md", mode: "040000", type: "tree", sha: "tree3" },
+        { path: "notes.md", mode: "100644", type: "blob", sha: "blob5" },
+      ],
+    };
+    expect(() => moveNote(tree, "README.md", "docs.md")).toThrow(
+      "That path already exists.",
+    );
+    expect(() => moveNote(tree, "README.md", "notes.md")).toThrow(
+      "That path already exists.",
+    );
+    const pasted = {
+      ...synced,
+      images: [{ ...image, path: "pasted.md" }],
+    };
+    expect(() => moveNote(pasted, "README.md", "pasted.md")).toThrow(
+      "That path already exists.",
+    );
+    expect(synced).toEqual(before);
+  });
+  it.each([
+    ["../x", "Use a relative path"],
+    [".hidden/x", "Use a relative path"],
+    ["a//b", "Use a relative path"],
+    ["notes.txt", "Notes must end in .md or .markdown."],
+    [`${"a".repeat(512)}.md`, "512 characters or fewer"],
+  ])("refuses the invalid path %s", (input, message) => {
+    const before = structuredClone(synced);
+    expect(() => moveNote(synced, "README.md", input)).toThrow(message);
+    expect(synced).toEqual(before);
+  });
+  it("turns a move onto a pending deletion into an edit", () => {
+    const deleted = deleteNote(synced, "ideas/a.md");
+    const next = moveNote(deleted, "README.md", "ideas/a.md");
+    expect(pendingDeletions(next)).toEqual([
+      { path: "README.md", base: "# Hello\n" },
+    ]);
+    expect(next.notes.find((n) => n.path === "ideas/a.md")).toEqual({
+      path: "ideas/a.md",
+      content: "# Hello\n",
+      base: "A",
+    });
+  });
+  it("cancels a move by moving back to the original path", () => {
+    const moved = moveNote(fixture, "README.md", "a.md");
+    const back = moveNote(moved, "a.md", "README.md");
+    expect(changes(back)).toEqual([]);
+    expect(pendingDeletions(back)).toEqual([]);
+    expect(back.notes).toEqual(fixture.notes);
+    const edited = {
+      ...moved,
+      notes: [{ path: "a.md", content: "Edited", base: null }],
+    };
+    const editedBack = moveNote(edited, "a.md", "README");
+    expect(changes(editedBack)).toEqual([
+      { path: "README.md", content: "Edited", base: "# Hello\n" },
+    ]);
+    expect(pendingDeletions(editedBack)).toEqual([]);
   });
 });
 describe("applying a sync result", () => {
@@ -456,6 +656,33 @@ describe("source mode", () => {
     "![A diagram|300](images/a.png)",
   ])("allows simple images in Write: %s", (value) =>
     expect(requiresSource(value)).toBe(false),
+  );
+  it.each([
+    "See <https://example.com> for details.",
+    "<http://example.com>",
+    "<HTTPS://EXAMPLE.COM>",
+    "<https://example.com/path/to-page.html?q=1#frag>",
+    "Two <https://a.example> and <https://b.example/x>",
+    "[example](https://example.com) and <https://example.com>",
+  ])("allows http autolinks in Write: %s", (value) =>
+    expect(requiresSource(value)).toBe(false),
+  );
+  it.each([
+    "<https://example.com> <b>x</b>",
+    "<!-- note --> <https://example.com>",
+    '<a href="https://x">x</a>',
+    "<javascript:alert(1)>",
+    "<ftp://host>",
+    "<mailto:name@example.com>",
+    "<name@example.com>",
+    "<https://>",
+    "<https://exa mple.com>",
+    "<https://example.com/a_b>",
+    "<https://example.com/?a=1&b=2>",
+    "<https://example.com/~me>",
+    "<https://example.com/ø>",
+  ])("uses source for other angle brackets: %s", (value) =>
+    expect(requiresSource(value)).toBe(true),
   );
   it("allows common rich Markdown", () =>
     expect(

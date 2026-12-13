@@ -37,11 +37,15 @@ import {
   deleteNote,
   fileName,
   isEmptyDirectory,
+  moveNote,
+  noteMatchesQuery,
+  notePreview,
   parentPath,
   pendingDeletions,
   removeDirectory,
   repositoryAddress,
   restoreNote,
+  safePath,
   type Repository,
   type RepositoryFullName,
   type Workspace,
@@ -73,6 +77,7 @@ type Modal =
   | "sync"
   | "remove"
   | "delete"
+  | "move"
   | null;
 const sidebarVisibilityKey = "gitnote-sidebar-visibility";
 const authorNameKey = "gitnote-author-name";
@@ -222,6 +227,7 @@ export default function App() {
   const [repositoryTokenError, setRepositoryTokenError] = useState(false);
   const repositoryAddressInput = useRef<HTMLInputElement>(null);
   const dialogError = useRef<HTMLDivElement>(null);
+  const movePathInput = useRef<HTMLInputElement>(null);
   const [address, setAddress] = useState("");
   const [addRepositories, setAddRepositories] = useState(
     () => new Map<string, { name: string; ids: number[] }>(),
@@ -256,6 +262,10 @@ export default function App() {
     const body = dialogError.current?.closest(".dialog-body");
     if (error && body) body.scrollTop = 0;
   }, [modal, error]);
+  // autoFocus runs before the dialog opens, so focus the path once it is shown.
+  useEffect(() => {
+    if (modal === "move") movePathInput.current?.focus();
+  }, [modal]);
   useEffect(() => {
     let active = true;
     let release: (() => void) | undefined;
@@ -710,11 +720,25 @@ export default function App() {
       setError((cause as Error).message);
     }
   }
+  function moveOpenNote(event: FormEvent) {
+    event.preventDefault();
+    if (!workspace || !note) return;
+    try {
+      const next = moveNote(
+        latestWorkspaces.current.find((w) => w.id === workspace.id)!,
+        note.path,
+        newPath,
+      );
+      updateWorkspace(next);
+      setNotePath(safePath(newPath, true));
+      setModal(null);
+    } catch (cause) {
+      setError((cause as Error).message);
+    }
+  }
   const localFiles =
     workspace?.notes.filter(
-      (n) =>
-        parentPath(n.path) === directory &&
-        fileName(n.path).toLowerCase().includes(query.toLowerCase()),
+      (n) => parentPath(n.path) === directory && noteMatchesQuery(n, query),
     ) ?? [];
   const localDirectories =
     workspace?.directories.filter(
@@ -1063,12 +1087,7 @@ export default function App() {
                         <FileText size={17} />
                         <span>
                           {fileName(file.path)}
-                          <small>
-                            {file.content
-                              .replace(/[#*_`>]/g, "")
-                              .trim()
-                              .slice(0, 60) || "A fresh page, ready for you."}
-                          </small>
+                          <small>{notePreview(file, query)}</small>
                         </span>
                         {file.content !== file.base && (
                           <span
@@ -1152,6 +1171,10 @@ export default function App() {
                         loadImage={(path) =>
                           loadRepositoryImage(workspace.id, path)
                         }
+                        onMove={() => {
+                          openModal("move");
+                          setNewPath(note.path);
+                        }}
                         onDelete={() => openModal("delete")}
                         onOpenLink={(path) => {
                           if (
@@ -1188,14 +1211,12 @@ export default function App() {
               <section className="changes-pane">
                 <div className="changes-heading">
                   <h2>
-                    {pendingTotal
-                      ? "Ready when you are."
-                      : "Everything is up to date."}
+                    {pendingTotal ? "Ready when you are." : "No local changes."}
                   </h2>
                   <p>
                     {pendingTotal
                       ? `${pendingTotal} changed ${pendingTotal === 1 ? "file" : "files"} waiting to be committed to ${workspace.branch}.`
-                      : "Your working copy has no uncommitted changes."}
+                      : `Your working copy has no uncommitted changes. GitNote has not checked GitHub for newer commits on ${workspace.branch}.`}
                   </p>
                 </div>
                 {dirty.map((n) => (
@@ -1328,6 +1349,7 @@ export default function App() {
               sync: "Sync changes",
               remove: "Remove local copy?",
               delete: "Delete note?",
+              move: "Rename or move note",
             }[modal]
           }
           busy={!!busy}
@@ -1512,6 +1534,34 @@ export default function App() {
               </div>
             </form>
           )}
+          {modal === "move" && workspace && note && (
+            <form onSubmit={moveOpenNote}>
+              <label>
+                Note path
+                <input
+                  ref={movePathInput}
+                  required
+                  value={newPath}
+                  onChange={(e) => setNewPath(e.target.value)}
+                />
+              </label>
+              <p className="muted">A missing extension becomes .md.</p>
+              {parentPath(newPath.trim()) !== parentPath(note.path) && (
+                <p className="alert">
+                  Links are not updated. Images pasted into this note and links
+                  from other notes may stop working.
+                </p>
+              )}
+              <div className="dialog-actions">
+                <button
+                  className="primary"
+                  disabled={disabled || !newPath.trim()}
+                >
+                  Move note
+                </button>
+              </div>
+            </form>
+          )}
           {modal === "sync" && workspace && (
             <form
               onSubmit={(e) => {
@@ -1566,8 +1616,16 @@ export default function App() {
                   . Remote changes will never be overwritten.
                 </p>
               ) : (
-                <p>Everything is up to date. There is nothing to commit.</p>
+                <p>No local changes. There is nothing to commit.</p>
               )}
+              <div role="status">
+                {!online && (
+                  <p className="alert" id="sync-offline-notice">
+                    You’re offline. Your changes are saved on this device and
+                    can be synced when the connection returns.
+                  </p>
+                )}
+              </div>
               {!repositoryToken && (
                 <p className="alert">
                   Set a repository token in Repository settings before syncing.{" "}
@@ -1661,6 +1719,7 @@ export default function App() {
                     !repositoryToken ||
                     !pendingTotal
                   }
+                  aria-describedby={online ? undefined : "sync-offline-notice"}
                 >
                   <RefreshCw size={16} />
                   Commit and sync

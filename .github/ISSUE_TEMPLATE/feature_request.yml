@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest a change or new feature for GitNote
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Issues are public. Anyone can read what you write here.**
+
+        Please leave out access tokens (GitHub tokens or passwords), the content of private notes, and sensitive repository details such as private repository names or links.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What change would you like, and how would it help?
+    validations:
+      required: true
