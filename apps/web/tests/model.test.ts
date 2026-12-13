@@ -5,6 +5,7 @@ import {
   applySyncResult,
   changes,
   deleteNote,
+  moveNote,
   pendingDeletions,
   repositoryAddress,
   requiresSource,
@@ -189,6 +190,149 @@ describe("note deletion", () => {
     expect("deletions" in fixture).toBe(false);
     expect(pendingDeletions(fixture)).toEqual([]);
     expect(addPath(fixture, "new", false).deletions).toBeUndefined();
+  });
+});
+describe("moving a note", () => {
+  const synced: Workspace = {
+    ...fixture,
+    entries: [
+      ...fixture.entries,
+      { path: "ideas", mode: "040000", type: "tree", sha: "tree2" },
+      { path: "ideas/a.md", mode: "100644", type: "blob", sha: "blob3" },
+    ],
+    notes: [
+      { path: "README.md", content: "# Hello\n", base: "# Hello\n" },
+      { path: "ideas/a.md", content: "Edited", base: "A" },
+      { path: "ideas/new.md", content: "Draft", base: null },
+    ],
+    directories: ["draft.md", "ideas"],
+    images: [image],
+  };
+  it("stages a synced note as a deletion plus a new note", () => {
+    const next = moveNote(synced, "README.md", "archive/readme");
+    expect(next.notes).toEqual([
+      { path: "archive/readme.md", content: "# Hello\n", base: null },
+      { path: "ideas/a.md", content: "Edited", base: "A" },
+      { path: "ideas/new.md", content: "Draft", base: null },
+    ]);
+    expect(pendingDeletions(next)).toEqual([
+      { path: "README.md", base: "# Hello\n" },
+    ]);
+    expect(next.directories).toEqual(["archive", "draft.md", "ideas"]);
+    expect(next.entries).toBe(synced.entries);
+    expect(synced.notes).toHaveLength(3);
+  });
+  it("only changes the path of a never-synced note", () => {
+    const next = moveNote(
+      { ...synced, directories: ["ideas"] },
+      "ideas/new.md",
+      " draft ",
+    );
+    expect(next.notes.map((n) => n.path)).toEqual([
+      "draft.md",
+      "ideas/a.md",
+      "README.md",
+    ]);
+    expect(next.notes.find((n) => n.path === "draft.md")).toEqual({
+      path: "draft.md",
+      content: "Draft",
+      base: null,
+    });
+    expect(pendingDeletions(next)).toEqual([]);
+    const legacy = moveNote(addPath(fixture, "new", false), "new.md", "b/c");
+    expect("deletions" in legacy).toBe(false);
+    expect(legacy.notes.map((n) => n.path)).toEqual(["b/c.md", "README.md"]);
+    expect(legacy.directories).toEqual(["b"]);
+  });
+  it("keeps unsynced edits", () => {
+    const next = moveNote(synced, "ideas/a.md", "ideas/b.markdown");
+    expect(next.notes.find((n) => n.path === "ideas/b.markdown")).toEqual({
+      path: "ideas/b.markdown",
+      content: "Edited",
+      base: null,
+    });
+    expect(pendingDeletions(next)).toEqual([{ path: "ideas/a.md", base: "A" }]);
+    expect(next.directories).toEqual(synced.directories);
+  });
+  it.each([
+    ["missing.md", "x", "That note does not exist."],
+    ["README.md", "README", "The note is already at that path."],
+    ["README.md", "README.md", "The note is already at that path."],
+    ["README.md", "ideas/a.md", "That path already exists."],
+    ["README.md", "ideas/new", "That path already exists."],
+    ["README.md", "draft.md", "That path already exists."],
+    ["README.md", "README.md/x", "A parent path is already a file."],
+    ["README.md", "image.png/x", "A parent path is already a file."],
+    ["README.md", "images/a.png/x", "A parent path is already a file."],
+    ["README.md", "ideas/new.md/x", "A parent path is already a file."],
+  ])("refuses moving %s to %s", (from, input, message) => {
+    const before = structuredClone(synced);
+    expect(() => moveNote(synced, from, input)).toThrow(message);
+    expect(synced).toEqual(before);
+  });
+  it("refuses a folder or another file at the destination", () => {
+    const before = structuredClone(synced);
+    const tree = {
+      ...synced,
+      entries: [
+        ...synced.entries,
+        { path: "docs.md", mode: "040000", type: "tree", sha: "tree3" },
+        { path: "notes.md", mode: "100644", type: "blob", sha: "blob5" },
+      ],
+    };
+    expect(() => moveNote(tree, "README.md", "docs.md")).toThrow(
+      "That path already exists.",
+    );
+    expect(() => moveNote(tree, "README.md", "notes.md")).toThrow(
+      "That path already exists.",
+    );
+    const pasted = {
+      ...synced,
+      images: [{ ...image, path: "pasted.md" }],
+    };
+    expect(() => moveNote(pasted, "README.md", "pasted.md")).toThrow(
+      "That path already exists.",
+    );
+    expect(synced).toEqual(before);
+  });
+  it.each([
+    ["../x", "Use a relative path"],
+    [".hidden/x", "Use a relative path"],
+    ["a//b", "Use a relative path"],
+    ["notes.txt", "Notes must end in .md or .markdown."],
+    [`${"a".repeat(512)}.md`, "512 characters or fewer"],
+  ])("refuses the invalid path %s", (input, message) => {
+    const before = structuredClone(synced);
+    expect(() => moveNote(synced, "README.md", input)).toThrow(message);
+    expect(synced).toEqual(before);
+  });
+  it("turns a move onto a pending deletion into an edit", () => {
+    const deleted = deleteNote(synced, "ideas/a.md");
+    const next = moveNote(deleted, "README.md", "ideas/a.md");
+    expect(pendingDeletions(next)).toEqual([
+      { path: "README.md", base: "# Hello\n" },
+    ]);
+    expect(next.notes.find((n) => n.path === "ideas/a.md")).toEqual({
+      path: "ideas/a.md",
+      content: "# Hello\n",
+      base: "A",
+    });
+  });
+  it("cancels a move by moving back to the original path", () => {
+    const moved = moveNote(fixture, "README.md", "a.md");
+    const back = moveNote(moved, "a.md", "README.md");
+    expect(changes(back)).toEqual([]);
+    expect(pendingDeletions(back)).toEqual([]);
+    expect(back.notes).toEqual(fixture.notes);
+    const edited = {
+      ...moved,
+      notes: [{ path: "a.md", content: "Edited", base: null }],
+    };
+    const editedBack = moveNote(edited, "a.md", "README");
+    expect(changes(editedBack)).toEqual([
+      { path: "README.md", content: "Edited", base: "# Hello\n" },
+    ]);
+    expect(pendingDeletions(editedBack)).toEqual([]);
   });
 });
 describe("applying a sync result", () => {
