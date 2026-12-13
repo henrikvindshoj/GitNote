@@ -4486,6 +4486,328 @@ test("refuses a changed remote branch and keeps edits available for export", asy
   ).toContainText("Keep my edits");
 });
 
+const githubAdvancedNote = "---\ntitle: Metadata\n---\n\n# Advanced note\n";
+// Moves main on GitHub to head2, whose tree holds the given README.md and ideas/advanced.md.
+async function advanceRemote(
+  page: Page,
+  { readme = "# Changed on GitHub\n", advanced = githubAdvancedNote } = {},
+) {
+  await page.route("**/git/ref/heads/main", (route) =>
+    route.fulfill({ json: { object: { sha: "head2" } } }),
+  );
+  await page.route("**/git/commits/head2", (route) =>
+    route.fulfill({ json: { tree: { sha: "tree2" } } }),
+  );
+  await page.route(
+    (url) => url.pathname.endsWith("/git/trees/tree2"),
+    (route) =>
+      route.fulfill({
+        json: {
+          truncated: false,
+          tree: [
+            { path: "README.md", type: "blob", mode: "100644", sha: "readme2" },
+            { path: "ideas", type: "tree", mode: "040000", sha: "folder2" },
+            {
+              path: "ideas/advanced.md",
+              type: "blob",
+              mode: "100644",
+              sha: "advanced2",
+            },
+            { path: "image.png", type: "blob", mode: "100644", sha: "image1" },
+          ],
+        },
+      }),
+  );
+  for (const [sha, text] of [
+    ["readme2", readme],
+    ["advanced2", advanced],
+  ])
+    await page.route(`**/git/blobs/${sha}`, (route) =>
+      route.fulfill({
+        json: {
+          encoding: "base64",
+          content: Buffer.from(text).toString("base64"),
+        },
+      }),
+    );
+}
+
+async function editReadme(page: Page, text: string) {
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await page.getByLabel("Markdown source").fill(text);
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+}
+
+async function openUpdateFromSync(page: Page) {
+  await page.getByRole("button", { name: /^Sync changes/ }).click();
+  await page
+    .getByRole("dialog", { name: "Sync changes" })
+    .getByRole("button", { name: "Update from GitHub" })
+    .click();
+  return page.getByRole("dialog", { name: "Update from GitHub" });
+}
+
+test("recovers from a moved remote branch with Update from GitHub, keeps my version and syncs on the new head", async ({
+  page,
+}) => {
+  const writes = await mockGitHub(page);
+  await addRepository(page);
+  await setRepositoryToken(page);
+  await editReadme(page, "# My local edit\n");
+  await advanceRemote(page);
+  await page.getByRole("button", { name: /^Sync changes/ }).click();
+  await fillAuthor(page);
+  const sync = page.getByRole("dialog", { name: "Sync changes" });
+  await sync.getByRole("button", { name: "Commit and sync" }).click();
+  const alert = sync.locator(".alert.error");
+  await expect(alert).toContainText(
+    "The remote branch has changed. Your edits are safe locally.",
+  );
+  await expect(alert).not.toContainText(/export|outside GitNote|fresh copy/i);
+  await alert.getByRole("button", { name: "Update from GitHub" }).click();
+
+  const update = page.getByRole("dialog", { name: "Update from GitHub" });
+  const conflict = update.getByRole("group", { name: "README.md" });
+  await expect(conflict.locator(".diff > div").first()).toContainText(
+    "GitHub’s version# Changed on GitHub",
+  );
+  await expect(conflict.locator(".diff > div").last()).toContainText(
+    "Your version# My local edit",
+  );
+  const apply = update.getByRole("button", { name: "Apply update" });
+  await expect(apply).toBeDisabled();
+  await conflict.getByRole("radio", { name: "Keep my version" }).check();
+  await apply.click();
+  await expect(update).toHaveCount(0);
+  await expect(
+    page.getByText(
+      "Updated 0 notes from GitHub and kept 1 local change. Commit head2.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByLabel("Markdown source")).toHaveValue(
+    "# My local edit\n",
+  );
+  await page.getByRole("button", { name: "Changes 1", exact: true }).click();
+  await expect(page.locator("details", { hasText: "README.md" })).toContainText(
+    "Modified",
+  );
+  await expect(page.locator(".changes-note")).toContainText(
+    "use Update from GitHub in Sync changes to get newer commits",
+  );
+
+  await page.getByRole("button", { name: /^Sync changes/ }).click();
+  await sync.getByRole("button", { name: "Commit and sync" }).click();
+  await expect(page.getByText("Synced 1 note to GitHub.")).toBeVisible();
+  expect(writes.find((w) => w.path.endsWith("/git/trees"))?.body).toEqual({
+    base_tree: "tree2",
+    tree: [
+      {
+        path: "README.md",
+        mode: "100644",
+        type: "blob",
+        content: "# My local edit\n",
+      },
+    ],
+  });
+  expect(writes.find((w) => w.path.endsWith("/git/commits"))?.body).toEqual(
+    expect.objectContaining({ parents: ["head2"] }),
+  );
+});
+
+test("Use GitHub's version replaces my edit and survives a reload", async ({
+  page,
+}) => {
+  const writes = await mockGitHub(page);
+  await addRepository(page);
+  await editReadme(page, "# My local edit\n");
+  await advanceRemote(page);
+  const update = await openUpdateFromSync(page);
+  const conflict = update.getByRole("group", { name: "README.md" });
+  await conflict.getByRole("radio", { name: "Use GitHub’s version" }).check();
+  await update.getByRole("button", { name: "Apply update" }).click();
+  await expect(update).toHaveCount(0);
+  await expect(
+    page.getByText(
+      "Updated 1 note from GitHub and kept 0 local changes. Commit head2.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByLabel("Markdown source")).toHaveValue(
+    "# Changed on GitHub\n",
+  );
+  await expect(
+    page.getByRole("button", { name: "Changes 0", exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(page.getByLabel("Markdown source")).toHaveValue(
+    "# Changed on GitHub\n",
+  );
+  await expect(
+    page.getByRole("button", { name: "Changes 0", exact: true }),
+  ).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
+test("applies a GitHub change to another note without asking and keeps my edit", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  await editReadme(page, "# My local edit\n");
+  await advanceRemote(page, {
+    readme: "# A place for ideas\n\nStart writing here.\n",
+    advanced: "# Advanced, edited on GitHub\n",
+  });
+  const update = await openUpdateFromSync(page);
+  await expect(update).toHaveCount(0);
+  await expect(
+    page.getByText(
+      "Updated 1 note from GitHub and kept 1 local change. Commit head2.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByLabel("Markdown source")).toHaveValue(
+    "# My local edit\n",
+  );
+  await page
+    .getByRole("button", { name: /ideas/ })
+    .filter({ has: page.locator("svg") })
+    .first()
+    .click();
+  await page.getByRole("button", { name: /advanced.md/ }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Note content" }),
+  ).toContainText("Advanced, edited on GitHub");
+  await expect(
+    page.getByRole("button", { name: "Changes 1", exact: true }),
+  ).toBeVisible();
+});
+
+test("cancelling the conflict dialog leaves the copy as it was", async ({
+  page,
+}) => {
+  const writes = await mockGitHub(page);
+  await addRepository(page);
+  await setRepositoryToken(page);
+  await editReadme(page, "# My local edit\n");
+  await advanceRemote(page);
+  const update = await openUpdateFromSync(page);
+  const conflict = update.getByRole("group", { name: "README.md" });
+  await conflict.getByRole("radio", { name: "Use GitHub’s version" }).check();
+  await update.getByRole("button", { name: "Cancel" }).click();
+  await expect(update).toHaveCount(0);
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Changes 1", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(page.getByLabel("Markdown source")).toHaveValue(
+    "# My local edit\n",
+  );
+  // The head was not advanced, so sync is still refused.
+  await page.getByRole("button", { name: /^Sync changes/ }).click();
+  await fillAuthor(page);
+  await page.getByRole("button", { name: "Commit and sync" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "The remote branch has changed.",
+  );
+  expect(writes).toEqual([]);
+});
+
+test("reports an unchanged branch as already up to date without further requests", async ({
+  page,
+}) => {
+  const writes = await mockGitHub(page);
+  await addRepository(page);
+  await editReadme(page, "# My local edit\n");
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.origin === "https://api.github.com")
+      requests.push(`${request.method()} ${url.pathname}`);
+  });
+  const update = await openUpdateFromSync(page);
+  await expect(update).toHaveCount(0);
+  await expect(
+    page.getByText("Already up to date with GitHub. Nothing changed."),
+  ).toBeVisible();
+  expect(requests).toEqual([
+    "GET /repositories/1",
+    "GET /repositories/1/git/ref/heads/main",
+  ]);
+  expect(writes).toEqual([]);
+  await expect(page.getByLabel("Markdown source")).toHaveValue(
+    "# My local edit\n",
+  );
+});
+
+test("a failed request during the update changes nothing", async ({ page }) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  await setRepositoryToken(page);
+  await editReadme(page, "# My local edit\n");
+  await advanceRemote(page);
+  await page.route(
+    (url) => url.pathname.endsWith("/git/trees/tree2"),
+    (route) => route.fulfill({ status: 500, json: { message: "Oops" } }),
+  );
+  const update = await openUpdateFromSync(page);
+  await expect(update.getByRole("alert")).toContainText("GitHub 500.");
+  await update.getByRole("button", { name: "Close dialog" }).click();
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Changes 1", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(page.getByLabel("Markdown source")).toHaveValue(
+    "# My local edit\n",
+  );
+  await page.getByRole("button", { name: /^Sync changes/ }).click();
+  await fillAuthor(page);
+  await page.getByRole("button", { name: "Commit and sync" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "The remote branch has changed.",
+  );
+});
+
+test("offers Update from GitHub without a token or changes, only while online", async ({
+  page,
+  context,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  await page.getByRole("button", { name: "Sync changes", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Sync changes" });
+  await expect(dialog).toContainText("No local changes.");
+  await expect(dialog).toContainText("Set a repository token");
+  const update = dialog.getByRole("button", { name: "Update from GitHub" });
+  await expect(update).toBeEnabled();
+  await context.setOffline(true);
+  await expect(update).toBeDisabled();
+  await context.setOffline(false);
+  await expect(update).toBeEnabled();
+});
+
+test("an auto sync refused by a moved branch offers Update from GitHub in the page banner", async ({
+  page,
+}) => {
+  await openAutoSyncRepository(page);
+  await advanceRemote(page);
+  await turnOnAutoSync(page);
+  await page.clock.runFor("01:01");
+  const banner = page.locator("main > .alert.error");
+  await expect(banner).toContainText("The remote branch has changed.");
+  await banner.getByRole("button", { name: "Update from GitHub" }).click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Update from GitHub" })
+      .getByRole("group", { name: "README.md" }),
+  ).toContainText("# Auto synced");
+});
+
 test("reports failed persistence without claiming edits were saved", async ({
   page,
 }) => {

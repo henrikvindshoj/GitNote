@@ -1010,6 +1010,23 @@ dialog {
   overflow-wrap: anywhere;
   font-size: 11px;
 }
+.update-conflict {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 14px 0 0;
+  padding: 0 0 14px;
+  min-width: 0;
+  overflow: hidden;
+}
+.update-conflict legend {
+  padding: 12px 15px;
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.update-conflict label.checkbox {
+  margin: 12px 15px 0;
+}
 .change-actions {
   display: flex;
   justify-content: flex-end;
