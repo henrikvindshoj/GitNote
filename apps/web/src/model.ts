@@ -120,6 +120,31 @@ export function safePath(input: string, markdown = false): string {
   return value;
 }
 
+// Walks percent-encoded `/`-separated segments from the note's folder; a path that leaves the repository or that safePath rejects gives null.
+export function resolveRelativePath(notePath: string, relative: string) {
+  const parts = parentPath(notePath).split("/").filter(Boolean);
+  for (const segment of relative.split("/")) {
+    let part: string;
+    try {
+      part = decodeURIComponent(segment);
+    } catch {
+      return null;
+    }
+    if (part.includes("/")) return null;
+    if (part === ".") continue;
+    if (part === "..") {
+      if (!parts.length) return null;
+      parts.pop();
+    } else parts.push(part);
+  }
+  const path = parts.join("/");
+  try {
+    return safePath(path) === path ? path : null;
+  } catch {
+    return null;
+  }
+}
+
 export function addPath(
   workspace: Workspace,
   input: string,
