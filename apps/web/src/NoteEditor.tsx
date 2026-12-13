@@ -18,6 +18,7 @@ import {
   Redo2,
   Minus,
   Download,
+  FolderInput,
   Trash2,
 } from "lucide-react";
 import { fileName, requiresSource, type LocalImage, type Note } from "./model";
@@ -82,6 +83,7 @@ export default function NoteEditor({
   findImage,
   onPasteImage,
   loadImage,
+  onMove,
   onDelete,
 }: {
   note: Note;
@@ -90,6 +92,7 @@ export default function NoteEditor({
   findImage: (path: string) => LocalImage | undefined;
   onPasteImage: (bytes: Uint8Array) => string | null;
   loadImage: (path: string) => Promise<boolean>;
+  onMove: () => void;
   onDelete: () => void;
 }) {
   const latest = useRef({ note, findImage, onPasteImage, loadImage });
@@ -297,6 +300,15 @@ export default function NoteEditor({
             onClick={() => downloadText(fileName(note.path), note.content)}
           >
             <Download size={17} />
+          </button>
+          <button
+            className="icon-button"
+            title="Rename or move"
+            aria-label="Rename or move"
+            disabled={disabled}
+            onClick={onMove}
+          >
+            <FolderInput size={17} />
           </button>
           <button
             className="icon-button danger"
