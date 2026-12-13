@@ -491,6 +491,47 @@ describe("moving a note", () => {
     expect(() => moveNote(synced, "README.md", input)).toThrow(message);
     expect(synced).toEqual(before);
   });
+  const linked: Workspace = {
+    ...synced,
+    notes: synced.notes.map((note) =>
+      note.path === "ideas/a.md"
+        ? {
+            ...note,
+            content:
+              "[b](b.md) [top](../README.md) ![p|80](images/p.png) [me](a.md#x) `[c](c.md)`\n",
+          }
+        : note,
+    ),
+  };
+  it("rewrites the note's own links when its folder changes", () => {
+    const next = moveNote(linked, "ideas/a.md", "archive/2024/moved");
+    const moved = {
+      path: "archive/2024/moved.md",
+      content:
+        "[b](../../ideas/b.md) [top](../../README.md) ![p|80](../../ideas/images/p.png) [me](moved.md#x) `[c](c.md)`\n",
+      base: null,
+    };
+    expect(next.notes.find((n) => n.path === moved.path)).toEqual(moved);
+    expect(changes(next)).toContainEqual(moved);
+    expect(pendingDeletions(next)).toEqual([{ path: "ideas/a.md", base: "A" }]);
+  });
+  it("keeps the content of a note renamed in the same folder", () => {
+    const content = linked.notes.find((n) => n.path === "ideas/a.md")!.content;
+    const next = moveNote(linked, "ideas/a.md", "ideas/renamed");
+    expect(next.notes.find((n) => n.path === "ideas/renamed.md")).toEqual({
+      path: "ideas/renamed.md",
+      content,
+      base: null,
+    });
+  });
+  it.each(["ideas/new.md", "README.md", "../x"])(
+    "leaves a note with links unchanged when moving it to %s is refused",
+    (input) => {
+      const before = structuredClone(linked);
+      expect(() => moveNote(linked, "ideas/a.md", input)).toThrow();
+      expect(linked).toEqual(before);
+    },
+  );
   it("turns a move onto a pending deletion into an edit", () => {
     const deleted = deleteNote(synced, "ideas/a.md");
     const next = moveNote(deleted, "README.md", "ideas/a.md");
