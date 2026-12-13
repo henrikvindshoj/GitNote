@@ -70,11 +70,15 @@ export function notePreview(note: Note, query: string): string {
         .slice(0, 60) || "A fresh page, ready for you."
     );
   }
-  const start = Math.max(0, match - 12);
+  // The row shows about 25 characters, so long queries get less lead-in to
+  // keep the whole match visible.
+  const lead = Math.max(0, Math.min(12, 22 - needle.length));
+  const start = Math.max(0, match - lead);
   const end = Math.min(note.content.length, match + 60);
   const excerpt = note.content.slice(start, end).replace(/\s+/g, " ");
   return `${start > 0 ? "…" : ""}${excerpt}${end < note.content.length ? "…" : ""}`;
 }
+
 export const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 export const visiblePath = (path: string) =>
   path.split("/").every((part) => !part.startsWith("."));

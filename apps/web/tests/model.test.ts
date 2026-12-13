@@ -117,6 +117,7 @@ describe("repository addresses and paths", () => {
     expect(changes(fixture)).toHaveLength(0);
   });
 });
+
 describe("folder search", () => {
   const note = {
     path: "ideas/Groceries.md",
@@ -152,12 +153,20 @@ describe("folder search", () => {
     expect(notePreview(note, "shopping")).toBe(
       "# Shopping Buy oat milk and qa-unicorn-marker bread. ",
     ));
+  it("shortens the lead-in so a long match stays near the start", () => {
+    const query = "a-rather-long-search-phrase";
+    const content = `${"intro ".repeat(20)}${query} and more`;
+    expect(notePreview({ ...note, content }, "rather-long-search")).toBe(
+      "…o a-rather-long-search-phrase and more",
+    );
+    expect(notePreview({ ...note, content }, query)).toBe(`…${query} and more`);
+  });
   it("cuts a match deep in a long body on both sides and collapses whitespace", () => {
     const content = `${"intro ".repeat(20)}the\n\n  marker_text${" tail".repeat(20)}`;
     const preview = notePreview({ ...note, content }, "MARKER_TEXT");
     expect(preview).toMatch(/^…/);
     expect(preview).toMatch(/…$/);
-    expect(preview).toContain("ntro the marker_text tail");
+    expect(preview).toContain("tro the marker_text tail");
     expect(preview).not.toMatch(/\s{2}|\n/);
   });
 });
