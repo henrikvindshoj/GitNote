@@ -56,7 +56,7 @@ If you only want to download and read repositories, **Contents: Read-only** is s
 ## Browser-specific behavior
 
 - Each copy is a snapshot of the default branch, stored with original note bodies and the base commit/tree in IndexedDB. It is **not** a filesystem Git clone and has no local commit history or Apple Files/Obsidian integration.
-- Once the production app has loaded and its service worker is ready, it can reopen and edit downloaded notes offline. Network access is required to download or sync.
+- Once the production app has loaded and its service worker is ready, it can reopen and edit downloaded notes offline. Network access is required to download or sync. The offline copy of the app follows the latest release loaded online; a new release replaces it only once all of its files are stored, so if that refresh fails the previous copy keeps working offline.
 - Browser site data can be cleared or evicted. Use exports and GitHub sync for durable backups. Storage failures are reported; do not close the tab before downloading affected edits.
 - One tab per origin may edit at a time using the Web Locks API. A second tab asks you to close the first and reload. Browsers without Web Locks should be used with one GitNote tab.
 - Merely opening a note does not rewrite its Markdown. Rich editing can normalize whitespace and Markdown syntax. Front matter, HTML, tables, reference definitions, task lists, and image forms that could change on a round trip (titles, reference-style or linked images, escaped alt text, non-ASCII paths) open in source mode to avoid a lossy rich-text conversion. These constructs remain editable as text.
