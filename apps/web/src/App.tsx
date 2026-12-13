@@ -741,7 +741,12 @@ export default function App() {
         newPath,
       );
       updateWorkspace(next);
-      setNotePath(safePath(newPath, true));
+      const destination = safePath(newPath, true);
+      if (parentPath(destination) !== parentPath(note.path)) {
+        setDirectory(parentPath(destination));
+        setQuery("");
+      }
+      setNotePath(destination);
       setModal(null);
     } catch (cause) {
       setError((cause as Error).message);
@@ -1195,6 +1200,7 @@ export default function App() {
                             setDirectory(parentPath(path));
                             setQuery("");
                             setNotePath(path);
+                            setError("");
                           } else
                             setError(
                               "That note could not be found in this working copy.",
