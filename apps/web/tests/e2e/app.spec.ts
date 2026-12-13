@@ -4912,6 +4912,21 @@ test("offers Update from GitHub without a token or changes, only while online", 
   await expect(update).toBeEnabled();
 });
 
+test("keeps the Sync changes action labels on one line at phone width", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockGitHub(page);
+  await addRepository(page);
+  await page.getByRole("button", { name: /^Sync changes/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Sync changes" });
+  // A one-line label keeps the button at most 40 pixels tall; a wrapped one is taller.
+  for (const name of ["Update from GitHub", "Commit and sync"]) {
+    const box = await dialog.getByRole("button", { name }).boundingBox();
+    expect(box!.height).toBeLessThanOrEqual(40);
+  }
+});
+
 test("an auto sync refused by a moved branch offers Update from GitHub in the page banner", async ({
   page,
 }) => {

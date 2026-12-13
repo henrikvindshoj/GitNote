@@ -1133,9 +1133,14 @@ dialog .muted {
 }
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
   margin-top: 24px;
+}
+/* Narrow dialogs wrap the row instead of breaking button labels. */
+.dialog-actions > button {
+  white-space: nowrap;
 }
 .secondary {
   background: var(--subtle);
