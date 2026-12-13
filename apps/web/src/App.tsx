@@ -35,6 +35,7 @@ import {
   applySyncResult,
   changes,
   deleteNote,
+  discardNote,
   fileName,
   moveNote,
   noteMatchesQuery,
@@ -75,6 +76,7 @@ type Modal =
   | "sync"
   | "remove"
   | "delete"
+  | "discard"
   | "move"
   | null;
 const sidebarVisibilityKey = "gitnote-sidebar-visibility";
@@ -218,6 +220,7 @@ export default function App() {
   });
   const sidebarId = useId();
   const [modal, setModal] = useState<Modal>(null);
+  const [discardPath, setDiscardPath] = useState("");
   const [repositoryTokens, setRepositoryTokens] = useState(
     () => new Map<string, string>(),
   );
@@ -345,6 +348,9 @@ export default function App() {
       ? `${workspace.fullName} (ID ${workspace.id})`
       : workspace?.fullName;
   const note = workspace?.notes.find((n) => n.path === notePath);
+  const discardTarget = workspace?.notes.find(
+    (n) => n.path === discardPath && n.base !== null,
+  );
   const dirty = workspace ? changes(workspace) : [];
   const pending = workspace ? pendingImages(workspace) : [];
   const deleted = workspace ? pendingDeletions(workspace) : [];
@@ -1221,6 +1227,21 @@ export default function App() {
                         <pre>{n.content || "(Empty file)"}</pre>
                       </div>
                     </div>
+                    {n.base !== null && (
+                      <div className="change-actions">
+                        <button
+                          className="secondary"
+                          aria-label={`Discard changes to ${n.path}`}
+                          disabled={disabled}
+                          onClick={() => {
+                            setDiscardPath(n.path);
+                            openModal("discard");
+                          }}
+                        >
+                          Discard
+                        </button>
+                      </div>
+                    )}
                   </details>
                 ))}
                 {deleted.map((d) => (
@@ -1323,6 +1344,7 @@ export default function App() {
               sync: "Sync changes",
               remove: "Remove local copy?",
               delete: "Delete note?",
+              discard: "Discard changes?",
               move: "Rename or move note",
             }[modal]
           }
@@ -1796,6 +1818,41 @@ export default function App() {
                   }}
                 >
                   Delete note
+                </button>
+              </div>
+            </>
+          )}
+          {modal === "discard" && workspace && discardTarget && (
+            <>
+              <p>
+                This replaces the unsynced edits to{" "}
+                <strong>{discardTarget.path}</strong> with the last synced
+                version. It cannot be undone.
+              </p>
+              <div className="dialog-actions">
+                <button
+                  className="secondary"
+                  disabled={!!busy}
+                  onClick={() => setModal(null)}
+                >
+                  Keep edits
+                </button>
+                <button
+                  className="destructive"
+                  disabled={disabled}
+                  onClick={() => {
+                    updateWorkspace(
+                      discardNote(
+                        latestWorkspaces.current.find(
+                          (w) => w.id === workspace.id,
+                        )!,
+                        discardTarget.path,
+                      ),
+                    );
+                    setModal(null);
+                  }}
+                >
+                  Discard changes
                 </button>
               </div>
             </>
