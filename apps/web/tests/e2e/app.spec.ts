@@ -480,7 +480,7 @@ test("searches note names and unsaved note text in the current folder", async ({
   const search = page.getByLabel("Search this folder");
   const shopping = page.locator(".file-row", { hasText: "Shopping list.md" });
   const readme = page.locator(".file-row", { hasText: "README.md" });
-  const empty = page.getByText("No matching notes or folders.");
+  const empty = page.getByText("No matching notes, PDFs or folders.");
 
   await search.fill("qa-unicorn-marker");
   await expect(shopping).toBeVisible();
