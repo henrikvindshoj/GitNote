@@ -218,7 +218,7 @@ test("the desktop sidebar is keyboard accessible and yields space to the open no
     sidebar.getByRole("navigation", { name: "Repositories" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Back to notes" }).click();
-  await expect(page.getByLabel("Search this folder")).toBeVisible();
+  await expect(page.getByLabel("Search notes")).toBeVisible();
 
   await page.setViewportSize({ width: 1280, height: 844 });
   await expect(toggle).toHaveAccessibleName("Show sidebar");
@@ -381,28 +381,41 @@ test("creates nested notes and folders, searches, and preserves advanced Markdow
   await page.getByRole("button", { name: "New folder", exact: true }).click();
   await page.getByLabel("Folder path").fill("journal/2026");
   await page.getByRole("button", { name: "Create folder" }).click();
-  await page.getByRole("button", { name: /journal/ }).click();
-  await page.getByRole("button", { name: /2026/ }).click();
+  const journal = page.locator(".folder-row", { hasText: "journal" });
+  const year = page.locator(".folder-row", { hasText: "2026" });
+  await expect(journal).toHaveAttribute("aria-expanded", "true");
+  await expect(year).toHaveAttribute("aria-expanded", "true");
+  await year.click();
+  await expect(year).toHaveAttribute("aria-current", "true");
+  await expect(year).toHaveAttribute("aria-expanded", "false");
   await page
     .getByRole("button", { name: "New note", exact: true })
     .first()
     .click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "Create in journal/2026",
+  );
   await page.getByLabel("Note path").fill("September");
   await page.getByRole("button", { name: "Create note", exact: true }).click();
   await expect(page.locator(".editor-heading")).toContainText(
     "journal/2026/September.md",
   );
-  await page.getByLabel("Search this folder").fill("absent");
+  await expect(journal).toHaveAttribute("aria-expanded", "true");
+  await expect(year).toHaveAttribute("aria-expanded", "true");
+  const september = page.locator(".file-row", { hasText: "September.md" });
+  await expect(september).toHaveClass(/active/);
+  await expect(september).toHaveCSS("padding-left", "44px");
+  await page.getByLabel("Search notes").fill("absent");
   await expect(page.getByText("No matching notes")).toBeVisible();
-  await page.getByLabel("Search this folder").fill("");
-  await page.getByRole("button", { name: "Parent folder" }).click();
-  await page.getByRole("button", { name: "Parent folder" }).click();
-  await page
-    .getByRole("button", { name: /ideas/ })
-    .filter({ has: page.locator("svg") })
-    .first()
-    .click();
+  await page.getByLabel("Search notes").fill("");
+  await page.locator(".folder-row", { hasText: "ideas" }).click();
   await page.getByRole("button", { name: /advanced.md/ }).click();
+  await expect(page.locator(".editor-heading")).toContainText(
+    "ideas/advanced.md",
+  );
+  await expect(journal).toHaveAttribute("aria-expanded", "true");
+  await expect(year).toHaveAttribute("aria-expanded", "true");
+  await expect(september).toBeVisible();
   await page.getByLabel("Appearance").selectOption("dark");
   await expect(page.getByLabel("Markdown source")).toHaveValue(
     "---\ntitle: Metadata\n---\n\n# Advanced note\n",
@@ -417,7 +430,7 @@ test("deletes only empty folders and lets them be created again", async ({
 }) => {
   await mockGitHub(page);
   await addRepository(page);
-  const heading = page.locator(".folder-heading span");
+  const target = page.locator('.folder-row[aria-current="true"]');
   const deleteFolder = page.getByRole("button", { name: "Delete folder" });
   const folderRow = (name: string) =>
     page.locator(".folder-row").filter({ hasText: name });
@@ -426,20 +439,20 @@ test("deletes only empty folders and lets them be created again", async ({
     await page.getByLabel("Folder path").fill(path);
     await page.getByRole("button", { name: "Create folder" }).click();
   };
-  await expect(heading).toHaveText("All notes");
+  await expect(target).toHaveCount(0);
+  await expect(deleteFolder).toHaveCount(0);
+  await createFolder("scratch");
   await expect(deleteFolder).toHaveCount(0);
   await folderRow("ideas").click();
-  await expect(heading).toHaveText("ideas");
+  await expect(target).toHaveText("ideas");
   await expect(page.getByRole("button", { name: /advanced.md/ })).toBeVisible();
   await expect(deleteFolder).toHaveCount(0);
-  await page.getByRole("button", { name: "Parent folder" }).click();
 
-  await createFolder("scratch");
   await folderRow("scratch").click();
-  await expect(heading).toHaveText("scratch");
+  await expect(target).toHaveText("scratch");
   await deleteFolder.click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(heading).toHaveText("All notes");
+  await expect(target).toHaveCount(0);
   await expect(folderRow("scratch")).toHaveCount(0);
   await expect(page.getByText("Saved on this device")).toBeVisible();
   await page.reload();
@@ -451,19 +464,153 @@ test("deletes only empty folders and lets them be created again", async ({
   await expect(folderRow("scratch")).toBeVisible();
 
   await createFolder("outer/inner");
+  await expect(folderRow("outer")).toHaveAttribute("aria-expanded", "true");
+  await expect(folderRow("inner")).toBeVisible();
   await folderRow("outer").click();
-  await expect(heading).toHaveText("outer");
+  await expect(target).toHaveText("outer");
   await expect(deleteFolder).toHaveCount(0);
+  await folderRow("outer").click();
   await folderRow("inner").click();
-  await expect(heading).toHaveText("inner");
+  await expect(target).toHaveText("inner");
   await deleteFolder.click();
-  await expect(heading).toHaveText("outer");
+  await expect(target).toHaveText("outer");
   await expect(folderRow("inner")).toHaveCount(0);
   await expect(deleteFolder).toBeVisible();
   await expect(deleteFolder).toBeEnabled();
 });
 
-test("searches note names and unsaved note text in the current folder", async ({
+test("expands and collapses folders in the file tree and resets per repository", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  const ideas = page.locator(".folder-row", { hasText: "ideas" });
+  const advanced = page.locator(".file-row", { hasText: "advanced.md" });
+  const rows = page.locator(".file-list .file-row");
+  const target = page.locator('.file-list [aria-current="true"]');
+  const dialog = page.getByRole("dialog");
+  const newNote = page
+    .getByRole("button", { name: "New note", exact: true })
+    .first();
+  await expect(page.getByRole("button", { name: "Parent folder" })).toHaveCount(
+    0,
+  );
+  await expect(ideas).toHaveAttribute("aria-expanded", "false");
+  await expect(rows).toHaveText(["ideas", /^README\.md/]);
+  await expect(target).toHaveCount(0);
+  await newNote.click();
+  await expect(dialog).toContainText("Create in the repository root.");
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+
+  await ideas.click();
+  await expect(ideas).toHaveAttribute("aria-expanded", "true");
+  await expect(ideas).toHaveAttribute("aria-current", "true");
+  await expect(target).toHaveCount(1);
+  await expect(rows).toHaveText(["ideas", /^advanced\.md/, /^README\.md/]);
+  await expect(ideas).toHaveCSS("padding-left", "12px");
+  await expect(advanced).toHaveCSS("padding-left", "28px");
+  await newNote.click();
+  await expect(dialog).toContainText("Create in ideas.");
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+
+  await advanced.click();
+  await expect(advanced).toHaveClass(/active/);
+  await expect(ideas).toHaveAttribute("aria-current", "true");
+  await ideas.click();
+  await expect(ideas).toHaveAttribute("aria-expanded", "false");
+  await expect(advanced).toHaveCount(0);
+  await ideas.click();
+  await expect(advanced).toBeVisible();
+
+  await page.getByLabel("Add repository", { exact: true }).click();
+  await dialog.getByLabel("Repository address").fill("writer/other");
+  await dialog
+    .getByRole("button", { name: "Add repository", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "other", exact: true }),
+  ).toBeVisible();
+  await expect(ideas).toHaveAttribute("aria-expanded", "false");
+  await ideas.click();
+  await page.getByRole("button", { name: "notes writer", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "notes", exact: true }),
+  ).toBeVisible();
+  await expect(ideas).toHaveAttribute("aria-expanded", "false");
+  await expect(advanced).toHaveCount(0);
+  await expect(target).toHaveCount(0);
+  await newNote.click();
+  await expect(dialog).toContainText("Create in the repository root.");
+});
+
+test("search reveals nested matches and restores the open folders when cleared", async ({
+  page,
+}) => {
+  await mockGitHub(page);
+  await addRepository(page);
+  const search = page.getByLabel("Search notes");
+  const rows = page.locator(".file-list .file-row");
+  const ideas = page.locator(".folder-row", { hasText: "ideas" });
+  await page.getByRole("button", { name: "New folder", exact: true }).click();
+  await page.getByLabel("Folder path").fill("journal/2026");
+  await page.getByRole("button", { name: "Create folder" }).click();
+  const before = ["ideas", "journal", "2026", /^README\.md/];
+  await expect(rows).toHaveText(before);
+  await expect(search).toHaveAttribute("placeholder", "Search notes…");
+
+  await search.fill("advanced NOTE");
+  await expect(rows).toHaveText(["ideas", /^advanced\.md/]);
+  await expect(ideas).toHaveAttribute("aria-expanded", "true");
+  await expect(rows.nth(1).locator("small")).toContainText("Advanced note");
+  await search.fill("202");
+  await expect(rows).toHaveText(["journal", "2026"]);
+  await expect(
+    page.locator(".folder-row", { hasText: "2026" }),
+  ).toHaveAttribute("aria-expanded", "false");
+  await search.fill("absent");
+  await expect(rows).toHaveCount(0);
+  await expect(page.getByText("No matching notes or folders.")).toBeVisible();
+  await search.fill("");
+  await expect(rows).toHaveText(before);
+  await expect(ideas).toHaveAttribute("aria-expanded", "false");
+});
+
+test("the file tree expands and opens notes at 760 pixels", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 760, height: 900 });
+  await mockGitHub(page);
+  await addRepository(page);
+  const ideas = page.locator(".folder-row", { hasText: "ideas" });
+  const advanced = page.locator(".file-row", { hasText: "advanced.md" });
+  const list = page.locator(".file-list");
+  await page.getByRole("button", { name: "New folder", exact: true }).click();
+  await page
+    .getByLabel("Folder path")
+    .fill(`a/b/c/d/e/${"a-very-long-folder-name-".repeat(4)}`);
+  await page.getByRole("button", { name: "Create folder" }).click();
+  await expect(page.locator(".folder-row")).toHaveCount(7);
+  expect(
+    await list.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(0);
+
+  await ideas.click();
+  await expect(ideas).toHaveAttribute("aria-expanded", "true");
+  await advanced.click();
+  await expect(page.locator(".editor-heading")).toContainText(
+    "ideas/advanced.md",
+  );
+  await page.getByRole("button", { name: "Back to notes" }).click();
+  await expect(ideas).toHaveAttribute("aria-expanded", "true");
+  await expect(advanced).toBeVisible();
+  expect(
+    await page.locator("html").evaluate((el) => el.scrollWidth),
+  ).toBeLessThanOrEqual(
+    await page.locator("html").evaluate((el) => el.clientWidth),
+  );
+});
+
+test("searches note names and unsaved note text across the repository", async ({
   page,
 }) => {
   await mockGitHub(page);
@@ -477,7 +624,7 @@ test("searches note names and unsaved note text in the current folder", async ({
   const editor = page.getByRole("textbox", { name: "Note content" });
   await editor.click();
   await page.keyboard.type("Buy bread and qa-unicorn-marker today.");
-  const search = page.getByLabel("Search this folder");
+  const search = page.getByLabel("Search notes");
   const shopping = page.locator(".file-row", { hasText: "Shopping list.md" });
   const readme = page.locator(".file-row", { hasText: "README.md" });
   const empty = page.getByText("No matching notes or folders.");
@@ -504,10 +651,13 @@ test("searches note names and unsaved note text in the current folder", async ({
   await expect(readme).toHaveCount(0);
 
   await search.fill("Advanced");
-  await expect(empty).toBeVisible();
-  await expect(page.locator(".file-row")).toHaveCount(0);
+  await expect(page.locator(".file-row")).toHaveText([
+    "ideas",
+    /^advanced\.md/,
+  ]);
   await search.fill("absent");
   await expect(empty).toBeVisible();
+  await expect(page.locator(".file-row")).toHaveCount(0);
   await search.fill("");
   await expect(shopping).toBeVisible();
   await expect(readme).toBeVisible();
@@ -647,7 +797,7 @@ test("deletes, restores and syncs note deletions", async ({ page }) => {
   const syncCount = page.locator(".sync-button .button-count");
   const badge = page.locator(".workspace .badge");
   await expect(notesTab).toHaveText("Notes 2");
-  await expect(page.getByText("1 notes in this folder")).toBeVisible();
+  await expect(page.getByText("2 notes in this repository")).toBeVisible();
 
   await readme.click();
   await page.getByRole("button", { name: "Source", exact: true }).click();
@@ -672,14 +822,14 @@ test("deletes, restores and syncs note deletions", async ({ page }) => {
   await expect(dialog).toHaveCount(0);
   await expect(page.locator(".editor-heading")).toHaveCount(0);
   await expect(readme).toHaveCount(0);
-  await expect(page.getByText("0 notes in this folder")).toBeVisible();
+  await expect(page.getByText("1 note in this repository")).toBeVisible();
   await expect(notesTab).toHaveText("Notes 1");
   await expect(changesTab).toHaveText("Changes 1");
   await expect(syncCount).toHaveText("1");
   await expect(badge).toHaveText("1");
-  await page.getByLabel("Search this folder").fill("READ");
+  await page.getByLabel("Search notes").fill("READ");
   await expect(page.getByText("No matching notes")).toBeVisible();
-  await page.getByLabel("Search this folder").fill("");
+  await page.getByLabel("Search notes").fill("");
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export local notes" }).click();
   const exported = JSON.parse(
@@ -771,8 +921,7 @@ test("deletes, restores and syncs note deletions", async ({ page }) => {
   await page.getByRole("button", { name: /advanced.md/ }).click();
   await deleteButton.click();
   await dialog.getByRole("button", { name: "Delete note" }).click();
-  await expect(page.getByText("0 notes in this folder")).toBeVisible();
-  await page.getByRole("button", { name: "Parent folder" }).click();
+  await expect(page.getByText("0 notes in this repository")).toBeVisible();
   await expect(
     page.getByRole("button", { name: /ideas/ }).filter({
       has: page.locator("svg"),
@@ -892,13 +1041,13 @@ for (const mobile of [false, true]) {
     if (mobile) await page.setViewportSize({ width: 320, height: 700 });
     await mockGitHub(page);
     await addRepository(page);
-    const folderHeading = page.locator(".folder-heading span");
-    const search = page.getByLabel("Search this folder");
+    const target = page.locator('.folder-row[aria-current="true"]');
+    const search = page.getByLabel("Search notes");
     const pathHeading = page.locator(".editor-heading > span");
     const row = (name: string) => page.locator(".file-row", { hasText: name });
 
     await page.locator(".folder-row", { hasText: "ideas" }).click();
-    await expect(folderHeading).toHaveText("ideas");
+    await expect(target).toHaveText("ideas");
     await search.fill("advan");
     await row("advanced.md").click();
     await expect(pathHeading).toHaveText("ideas/advanced.md");
@@ -906,18 +1055,18 @@ for (const mobile of [false, true]) {
     const dialog = await moveOpenNoteTo(page, "advanced.md");
     await expect(dialog).toHaveCount(0);
     await expect(pathHeading).toHaveText("advanced.md");
-    await expect(folderHeading).toHaveText("All notes");
+    await expect(target).toHaveCount(0);
     await expect(search).toHaveValue("");
     await expect(row("advanced.md")).toHaveClass(/active/);
     await expect(row("README.md")).not.toHaveClass(/active/);
     await expect(page.locator(".file-footer")).toHaveText(
-      "2 notes in this folder",
+      "2 notes in this repository",
     );
     if (mobile) {
       // Back to notes closes the note, so the moved note is listed but no
       // row stays selected.
       await page.getByRole("button", { name: "Back to notes" }).click();
-      await expect(folderHeading).toHaveText("All notes");
+      await expect(target).toHaveCount(0);
       await expect(search).toHaveValue("");
       await expect(row("advanced.md")).toBeVisible();
       await expect(row("README.md")).toBeVisible();
@@ -927,10 +1076,15 @@ for (const mobile of [false, true]) {
 
     await moveOpenNoteTo(page, "archive/notes");
     await expect(pathHeading).toHaveText("archive/notes.md");
-    await expect(folderHeading).toHaveText("archive");
+    await expect(target).toHaveText("archive");
+    await expect(target).toHaveAttribute("aria-expanded", "true");
     await expect(row("notes.md")).toHaveClass(/active/);
+    // At 320 pixels an open note hides the file panel, so return to it.
+    if (mobile)
+      await page.getByRole("button", { name: "Back to notes" }).click();
+    await expect(row("notes.md")).toBeVisible();
     await expect(page.locator(".file-footer")).toHaveText(
-      "1 notes in this folder",
+      "2 notes in this repository",
     );
   });
 }
@@ -940,8 +1094,8 @@ test("a same-folder rename or a refused move keeps the file list's folder", asyn
 }) => {
   await mockGitHub(page);
   await addRepository(page);
-  const folderHeading = page.locator(".folder-heading span");
-  const search = page.getByLabel("Search this folder");
+  const target = page.locator('.folder-row[aria-current="true"]');
+  const search = page.getByLabel("Search notes");
   const pathHeading = page.locator(".editor-heading > span");
   const row = (name: string) => page.locator(".file-row", { hasText: name });
 
@@ -955,21 +1109,21 @@ test("a same-folder rename or a refused move keeps the file list's folder", asyn
   );
   await dialog.getByRole("button", { name: "Close dialog" }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(folderHeading).toHaveText("ideas");
+  await expect(target).toHaveText("ideas");
   await expect(search).toHaveValue("advan");
   await expect(row("advanced.md")).toHaveClass(/active/);
   await expect(pathHeading).toHaveText("ideas/advanced.md");
 
   await page.getByRole("button", { name: "Rename or move" }).click();
   await dialog.getByRole("button", { name: "Close dialog" }).click();
-  await expect(folderHeading).toHaveText("ideas");
+  await expect(target).toHaveText("ideas");
   await expect(search).toHaveValue("advan");
   await expect(pathHeading).toHaveText("ideas/advanced.md");
 
   await moveOpenNoteTo(page, "ideas/renamed.md");
   await expect(dialog).toHaveCount(0);
   await expect(pathHeading).toHaveText("ideas/renamed.md");
-  await expect(folderHeading).toHaveText("ideas");
+  await expect(target).toHaveText("ideas");
   await expect(search).toHaveValue("advan");
   await expect(row("renamed.md")).toHaveClass(/active/);
   await expect(row("advanced.md")).toHaveCount(0);
@@ -986,7 +1140,7 @@ test("keeps a pending deletion when sync is refused", async ({ page }) => {
     .getByRole("dialog", { name: "Delete note?" })
     .getByRole("button", { name: "Delete note" })
     .click();
-  await expect(page.getByLabel("Search this folder")).toBeVisible();
+  await expect(page.getByLabel("Search notes")).toBeVisible();
   await page
     .getByRole("button", { name: /ideas/ })
     .filter({ has: page.locator("svg") })
@@ -1704,9 +1858,22 @@ test.describe("relative note links", () => {
     await expect(page.locator(".link-form")).toHaveCount(0);
     await expect(page.getByText("No uncommitted changes")).toBeVisible();
 
+    const nested = page.locator(".folder-row", { hasText: "nested" });
+    await nested.click();
+    await expect(nested).toHaveAttribute("aria-expanded", "false");
+    await page.getByRole("button", { name: "New folder", exact: true }).click();
+    await page.getByLabel("Folder path").fill("elsewhere");
+    await page.getByRole("button", { name: "Create folder" }).click();
+    await page.locator(".folder-row", { hasText: "elsewhere" }).click();
+    await page.locator(".tiptap a").click();
     await open.click();
     await expect(page.locator(".editor-heading .muted")).toHaveText(resume);
-    await expect(page.locator(".folder-heading span")).toHaveText("nested");
+    await expect(page.locator('.folder-row[aria-current="true"]')).toHaveText(
+      "nested",
+    );
+    await expect(
+      page.locator(".folder-row", { hasText: "nested" }),
+    ).toHaveAttribute("aria-expanded", "true");
     await expect(page.locator(".file-row.active")).toHaveCount(1);
     await expect(page.locator(".file-row.active")).toContainText(
       "Résumé Æble #1.md",
@@ -1991,7 +2158,9 @@ test.describe("relative note links", () => {
     await page.locator(".tiptap a", { hasText: "top" }).click();
     await open.click();
     await expect(heading).toHaveText("Top note.md");
-    await expect(page.locator(".folder-heading span")).toHaveText("All notes");
+    await expect(page.locator('.folder-row[aria-current="true"]')).toHaveCount(
+      0,
+    );
     await page.locator(".tiptap a", { hasText: "back" }).click();
     await open.click();
     await expect(heading).toHaveText(mixed);
@@ -2158,7 +2327,6 @@ test("keeps the placeholder and an editable note when a repository image cannot 
     .first()
     .click();
   await page.getByRole("button", { name: /advanced.md/ }).click();
-  await page.getByRole("button", { name: "Parent folder" }).click();
   await page.getByRole("button", { name: /README.md/ }).click();
   await expect(placeholders).toHaveText(["Photo", "Again"]);
   await expect.poll(() => requests.length).toBe(2);
@@ -4629,7 +4797,7 @@ test("mobile navigation and removal confirmation work without horizontal overflo
     ),
   ).toBe(true);
   await page.getByRole("button", { name: "Back to notes" }).click();
-  await expect(page.getByLabel("Search this folder")).toBeVisible();
+  await expect(page.getByLabel("Search notes")).toBeVisible();
   await page.getByRole("button", { name: "Repository settings" }).click();
   const settings = page.getByRole("dialog", { name: "Repository settings" });
   await expect(settings).toBeVisible();
@@ -5373,7 +5541,7 @@ for (const mobile of [false, true]) {
     await addRepository(page);
     const appearance = page.getByLabel("Appearance");
     const workspace = page.locator(".workspace.active");
-    const search = page.getByLabel("Search this folder");
+    const search = page.getByLabel("Search notes");
     const note = page.getByRole("button", { name: /README.md/ });
     const write = page.getByRole("button", { name: "Write", exact: true });
     const source = page.getByRole("button", { name: "Source", exact: true });
@@ -5497,15 +5665,18 @@ for (const mode of ["Rich text", "Source"] as const) {
   }) => {
     await mockGitHub(page);
     await addRepository(page);
-    const parent = page.getByRole("button", { name: "Parent folder" });
-    await expect(parent).toBeDisabled();
+    const newFolder = page.getByRole("button", {
+      name: "New folder",
+      exact: true,
+    });
+    await expect(newFolder).toBeEnabled();
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
-      await expect(parent).toHaveCSS("color-scheme", scheme);
-      await parent.hover();
-      await expect(parent.and(page.locator(":hover"))).toBeVisible();
-      await expect(parent).not.toHaveCSS("outline-style", "dashed");
-      await expectContrast(parent);
+      await expect(newFolder).toHaveCSS("color-scheme", scheme);
+      await newFolder.hover();
+      await expect(newFolder.and(page.locator(":hover"))).toBeVisible();
+      await expect(newFolder).toHaveCSS("outline-style", "dashed");
+      await expectContrast(newFolder);
     }
     const workspace = page.locator(".workspace.active");
     const note = page.getByRole("button", { name: /README.md/ });
