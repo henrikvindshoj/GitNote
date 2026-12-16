@@ -13,6 +13,7 @@ import {
   Plus,
   Folder,
   FileText,
+  FileType,
   Search,
   GitBranch,
   RefreshCw,
@@ -70,6 +71,8 @@ import {
   repositoryImageEntry,
   storeRepositoryImage,
 } from "./images";
+import { describePdf, viewablePdfs } from "./pdf";
+import PdfViewer from "./PdfViewer";
 import { loadWorkspaces, removeWorkspace, saveWorkspace } from "./storage";
 import { readRepositoryToken, saveRepositoryToken } from "./tokens";
 import {
@@ -389,6 +392,10 @@ export default function App() {
       ? `${workspace.fullName} (ID ${workspace.id})`
       : workspace?.fullName;
   const note = workspace?.notes.find((n) => n.path === notePath);
+  // One open path: it is either a note or a PDF from the stored tree.
+  const pdf = note
+    ? undefined
+    : workspace && viewablePdfs(workspace).find((e) => e.path === notePath);
   const discardTarget = workspace?.notes.find(
     (n) => n.path === discardPath && n.base !== null,
   );
@@ -856,6 +863,13 @@ export default function App() {
         parentPath(p) === directory &&
         fileName(p).toLowerCase().includes(query.toLowerCase()),
     ) ?? [];
+  const localPdfs = workspace
+    ? viewablePdfs(workspace).filter(
+        (e) =>
+          parentPath(e.path) === directory &&
+          fileName(e.path).toLowerCase().includes(query.toLowerCase()),
+      )
+    : [];
   const sidebarToggle = (
     <button
       type="button"
@@ -1111,7 +1125,7 @@ export default function App() {
         ) : (
           <>
             {pane === "notes" ? (
-              <div className={`notes-layout ${note ? "has-note" : ""}`}>
+              <div className={`notes-layout ${note || pdf ? "has-note" : ""}`}>
                 <section className="file-panel" aria-label="Files">
                   <div className="file-controls">
                     <label className="search">
@@ -1216,25 +1230,41 @@ export default function App() {
                         )}
                       </button>
                     ))}
-                    {!localDirectories.length && !localFiles.length && (
-                      <div className="file-empty">
-                        <FileText size={25} />
-                        <p>
-                          {query
-                            ? "No matching notes or folders."
-                            : "A fresh start."}
-                        </p>
-                        {!query && (
-                          <button
-                            className="text-button"
-                            disabled={disabled}
-                            onClick={() => openModal("note")}
-                          >
-                            Create a note
-                          </button>
-                        )}
-                      </div>
-                    )}
+                    {localPdfs.map((entry) => (
+                      <button
+                        key={entry.path}
+                        className={`file-row ${entry.path === notePath ? "active" : ""}`}
+                        disabled={!!busy}
+                        onClick={() => setNotePath(entry.path)}
+                      >
+                        <FileType size={17} />
+                        <span>
+                          {fileName(entry.path)}
+                          <small>{describePdf(entry)}</small>
+                        </span>
+                      </button>
+                    ))}
+                    {!localDirectories.length &&
+                      !localFiles.length &&
+                      !localPdfs.length && (
+                        <div className="file-empty">
+                          <FileText size={25} />
+                          <p>
+                            {query
+                              ? "No matching notes, PDFs or folders."
+                              : "A fresh start."}
+                          </p>
+                          {!query && (
+                            <button
+                              className="text-button"
+                              disabled={disabled}
+                              onClick={() => openModal("note")}
+                            >
+                              Create a note
+                            </button>
+                          )}
+                        </div>
+                      )}
                   </div>
                   <footer className="file-footer">
                     {localFiles.length} notes in this folder
@@ -1313,6 +1343,26 @@ export default function App() {
                           !!latestWorkspaces.current
                             .find((w) => w.id === workspace.id)
                             ?.notes.some((n) => n.path === path)
+                        }
+                      />
+                    </>
+                  ) : pdf ? (
+                    <>
+                      <button
+                        className="mobile-back text-button"
+                        onClick={() => setNotePath("")}
+                      >
+                        <ArrowLeft size={16} />
+                        Back to notes
+                      </button>
+                      <PdfViewer
+                        key={`${workspace.id}:${pdf.path}`}
+                        entry={pdf}
+                        online={online}
+                        download={(sha) =>
+                          new GitHubClient(
+                            repositoryTokens.get(workspace.id) ?? "",
+                          ).downloadBlob(workspace.id, sha)
                         }
                       />
                     </>

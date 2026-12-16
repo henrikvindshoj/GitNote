@@ -744,6 +744,33 @@ main {
   overflow-wrap: anywhere;
   min-width: 0;
 }
+.pdf-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.pdf-scroll {
+  flex: 1;
+  min-height: 300px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  background: var(--subtle);
+}
+.pdf-message {
+  align-self: stretch;
+  font-size: 12px;
+}
+.pdf-page {
+  display: block;
+  flex: none;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.2);
+}
 .editor-actions {
   display: flex;
   align-items: center;
