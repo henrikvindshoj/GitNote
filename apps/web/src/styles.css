@@ -579,23 +579,15 @@ main {
 .search input::placeholder {
   color: var(--muted);
 }
-.folder-heading {
+.file-actions {
   display: flex;
-  align-items: center;
+  justify-content: flex-end;
   gap: 1px;
-  margin-top: 18px;
+  margin-top: 12px;
   color: var(--muted);
-  font-size: 11px;
 }
-.folder-heading button {
+.file-actions button {
   padding: 5px;
-}
-.folder-heading span {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-left: 4px;
 }
 .file-list {
   flex: 1;
@@ -607,6 +599,7 @@ main {
   justify-content: flex-start;
   text-align: left;
   padding: 14px 12px;
+  padding-left: calc(12px + var(--depth, 0) * 16px);
   gap: 10px;
   border-radius: 6px;
   color: var(--muted);
@@ -627,7 +620,7 @@ main {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 185px;
+  max-width: min(185px, 100%);
   color: var(--muted);
   margin-top: 5px;
 }
@@ -640,11 +633,23 @@ main {
 }
 .file-row.folder-row {
   padding-block: 10px;
+  gap: 6px;
   align-items: center;
 }
+.file-row.folder-row > svg {
+  margin-top: 0;
+  flex-shrink: 0;
+}
 .file-row .chevron {
-  flex: 0 !important;
-  color: var(--muted) !important;
+  color: var(--muted);
+}
+.file-row.folder-row[aria-current="true"] {
+  background: var(--selected);
+  color: var(--accent);
+}
+.file-row.folder-row[aria-current="true"] > span {
+  color: var(--accent);
+  font-weight: 600;
 }
 .dirty-dot,
 .status-dot {
@@ -1306,7 +1311,7 @@ button:disabled,
     font-size: 21px;
   }
   .file-row small {
-    max-width: 150px;
+    max-width: min(150px, 100%);
   }
 }
 @media (max-width: 760px) {
@@ -1448,7 +1453,7 @@ button:disabled,
     border-bottom: 1px solid var(--line);
   }
   .file-row small {
-    max-width: 80vw;
+    max-width: min(80vw, 100%);
   }
   .file-list {
     min-height: 250px;

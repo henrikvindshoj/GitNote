@@ -341,6 +341,75 @@ export function removeDirectory(workspace: Workspace, path: string): Workspace {
   };
 }
 
+export type FileTreeRow =
+  | { kind: "folder"; path: string; depth: number; expanded: boolean }
+  | { kind: "note"; note: Note; depth: number }
+  | { kind: "pdf"; entry: TreeEntry; depth: number };
+
+// The file panel rows in display order, PDFs after the notes of each folder. A query ignores `expanded` and shows the matches with their ancestors expanded.
+export function fileTree(
+  workspace: Workspace,
+  expanded: ReadonlySet<string>,
+  query: string,
+  pdfs: TreeEntry[] = [],
+): FileTreeRow[] {
+  let notes = workspace.notes;
+  let folders = new Set(
+    [
+      ...workspace.notes,
+      ...pdfs,
+      ...workspace.directories.map((path) => ({ path })),
+    ]
+      .flatMap((item) => ancestors(item.path))
+      .concat(workspace.directories),
+  );
+  let open = (path: string) => expanded.has(path);
+  if (query) {
+    const named = (path: string) =>
+      fileName(path).toLowerCase().includes(query.toLowerCase());
+    notes = notes.filter((n) => noteMatchesQuery(n, query));
+    pdfs = pdfs.filter((e) => named(e.path));
+    const matches = [...folders].filter(named);
+    const parents = new Set(
+      [
+        ...notes.map((n) => n.path),
+        ...pdfs.map((e) => e.path),
+        ...matches,
+      ].flatMap(ancestors),
+    );
+    folders = new Set([...matches, ...parents]);
+    open = (path) => parents.has(path);
+  }
+  const children = new Map<
+    string,
+    { folders: string[]; notes: Note[]; pdfs: TreeEntry[] }
+  >();
+  const childrenOf = (path: string) => {
+    if (!children.has(path))
+      children.set(path, { folders: [], notes: [], pdfs: [] });
+    return children.get(path)!;
+  };
+  for (const path of folders) childrenOf(parentPath(path)).folders.push(path);
+  for (const note of notes) childrenOf(parentPath(note.path)).notes.push(note);
+  for (const entry of pdfs) childrenOf(parentPath(entry.path)).pdfs.push(entry);
+  const rows: FileTreeRow[] = [];
+  const visit = (path: string, depth: number) => {
+    const entries = children.get(path);
+    if (!entries) return;
+    for (const folder of entries.folders.sort((a, b) => a.localeCompare(b))) {
+      const isOpen = open(folder);
+      rows.push({ kind: "folder", path: folder, depth, expanded: isOpen });
+      if (isOpen) visit(folder, depth + 1);
+    }
+    for (const note of [...entries.notes].sort(byPath))
+      rows.push({ kind: "note", note, depth });
+    for (const entry of [...entries.pdfs].sort(byPath))
+      rows.push({ kind: "pdf", entry, depth });
+  };
+  visit("", 0);
+  return rows;
+}
+
 // Apply a sync of `sent` to `current`, the copy as it is now, so edits made while it ran stay pending.
 export function applySyncResult(
   sent: Workspace,

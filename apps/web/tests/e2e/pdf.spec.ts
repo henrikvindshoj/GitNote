@@ -147,7 +147,8 @@ async function openDocs(page: Page) {
   await expect(
     page.getByRole("heading", { name: "notes", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: /^docs/ }).click();
+  await expect(pdfRow(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "docs", exact: true }).click();
 }
 
 const pdfRow = (page: Page) =>
@@ -167,11 +168,21 @@ test("lists a repository PDF in its folder and matches it by name", async ({
   await expect(
     page.getByRole("button", { name: /^Notes\.md/ }).locator("svg"),
   ).toHaveClass(/lucide-file-text/);
-  await expect(page.getByText("1 notes in this folder")).toBeVisible();
+  // It sits inside the docs folder: one level deep, and hidden when docs is collapsed.
+  await expect(row).toHaveCSS("--depth", "1");
+  const docs = page.getByRole("button", { name: "docs", exact: true });
+  await expect(docs).toHaveAttribute("aria-expanded", "true");
+  await docs.click();
+  await expect(row).toHaveCount(0);
+  await docs.click();
+  await expect(row).toBeVisible();
+  await expect(page.getByText("2 notes in this repository")).toBeVisible();
 
-  const search = page.getByLabel("Search this folder");
+  const search = page.getByLabel("Search notes");
+  await docs.click();
   await search.fill("guide");
   await expect(row).toBeVisible();
+  await expect(docs).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByRole("button", { name: /^Notes\.md/ })).toHaveCount(0);
   await search.fill("zzz");
   await expect(row).toHaveCount(0);
@@ -435,7 +446,7 @@ test("the PDF viewer fits a phone screen and goes back to the list", async ({
   await pdfRow(page).click();
   const back = page.getByRole("button", { name: "Back to notes" });
   await expect(back).toBeVisible();
-  await expect(page.getByLabel("Search this folder")).toBeHidden();
+  await expect(page.getByLabel("Search notes")).toBeHidden();
   const canvas = viewer(page).getByRole("img", { name: "Page 1 of 2" });
   await expect(canvas).toBeVisible();
   const box = (await canvas.boundingBox())!;
@@ -449,7 +460,7 @@ test("the PDF viewer fits a phone screen and goes back to the list", async ({
   ).toBe(true);
   await back.click();
   await expect(viewer(page)).toHaveCount(0);
-  await expect(page.getByLabel("Search this folder")).toBeVisible();
+  await expect(page.getByLabel("Search notes")).toBeVisible();
   await expect(pdfRow(page)).toBeVisible();
 });
 

@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type CSSProperties,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -29,6 +30,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ChevronRight,
+  ChevronDown,
 } from "lucide-react";
 import {
   addPath,
@@ -39,9 +41,9 @@ import {
   deleteNote,
   discardNote,
   fileName,
+  fileTree,
   isEmptyDirectory,
   moveNote,
-  noteMatchesQuery,
   notePreview,
   parentPath,
   pendingDeletions,
@@ -243,7 +245,9 @@ export default function App() {
   latestWorkspaces.current = workspaces;
   const [selected, setSelected] = useState("");
   const [notePath, setNotePath] = useState("");
-  const [directory, setDirectory] = useState("");
+  // The folders open in the file tree, and the folder that New note, New folder and Delete folder act on.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [targetFolder, setTargetFolder] = useState("");
   const [query, setQuery] = useState("");
   const [pane, setPane] = useState<"notes" | "changes">("notes");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -585,7 +589,8 @@ export default function App() {
   function selectWorkspace(id: string) {
     setSelected(id);
     setNotePath("");
-    setDirectory("");
+    setExpanded(new Set());
+    setTargetFolder("");
     setQuery("");
     setPane("notes");
   }
@@ -811,13 +816,30 @@ export default function App() {
       clearAddDraft();
     });
   }
+  function expandTo(path: string) {
+    const parts = path.split("/");
+    setExpanded(
+      (current) =>
+        new Set([
+          ...current,
+          ...parts.map((_, i) => parts.slice(0, i + 1).join("/")),
+        ]),
+    );
+  }
+  // Shows a note opened from outside the tree: its folders open, the search cleared and its folder the target.
+  function revealNote(path: string) {
+    const folder = parentPath(path);
+    if (folder) expandTo(folder);
+    setTargetFolder(folder);
+    setQuery("");
+  }
   function createPath(event: FormEvent) {
     event.preventDefault();
     if (!workspace) return;
     try {
       const next = addPath(
         workspace,
-        [directory, newPath].filter(Boolean).join("/"),
+        [targetFolder, newPath].filter(Boolean).join("/"),
         modal === "folder",
       );
       updateWorkspace(next);
@@ -825,8 +847,10 @@ export default function App() {
         const created = next.notes.find(
           (n) => !workspace.notes.some((old) => old.path === n.path),
         )!;
+        revealNote(created.path);
         setNotePath(created.path);
-      }
+      } else
+        expandTo(safePath([targetFolder, newPath].filter(Boolean).join("/")));
       setModal(null);
     } catch (cause) {
       setError((cause as Error).message);
@@ -843,32 +867,16 @@ export default function App() {
       );
       updateWorkspace(next);
       const destination = safePath(newPath, true);
-      if (parentPath(destination) !== parentPath(note.path)) {
-        setDirectory(parentPath(destination));
-        setQuery("");
-      }
+      if (parentPath(destination) !== parentPath(note.path))
+        revealNote(destination);
       setNotePath(destination);
       setModal(null);
     } catch (cause) {
       setError((cause as Error).message);
     }
   }
-  const localFiles =
-    workspace?.notes.filter(
-      (n) => parentPath(n.path) === directory && noteMatchesQuery(n, query),
-    ) ?? [];
-  const localDirectories =
-    workspace?.directories.filter(
-      (p) =>
-        parentPath(p) === directory &&
-        fileName(p).toLowerCase().includes(query.toLowerCase()),
-    ) ?? [];
-  const localPdfs = workspace
-    ? viewablePdfs(workspace).filter(
-        (e) =>
-          parentPath(e.path) === directory &&
-          fileName(e.path).toLowerCase().includes(query.toLowerCase()),
-      )
+  const treeRows = workspace
+    ? fileTree(workspace, expanded, query, viewablePdfs(workspace))
     : [];
   const sidebarToggle = (
     <button
@@ -1131,52 +1139,39 @@ export default function App() {
                     <label className="search">
                       <Search size={16} />
                       <input
-                        aria-label="Search this folder"
-                        placeholder="Search this folder…"
+                        aria-label="Search notes"
+                        placeholder="Search notes…"
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                       />
                     </label>
-                    <div className="folder-heading">
-                      <button
-                        disabled={!directory}
-                        onClick={() => {
-                          setDirectory(parentPath(directory));
-                          setQuery("");
-                        }}
-                        aria-label="Parent folder"
-                      >
-                        <ArrowLeft size={15} />
-                      </button>
-                      <span title={directory}>
-                        {directory ? fileName(directory) : "All notes"}
-                      </span>
-                      {directory && isEmptyDirectory(workspace, directory) && (
-                        <button
-                          aria-label="Delete folder"
-                          title="Delete folder"
-                          disabled={disabled}
-                          onClick={() => {
-                            try {
-                              updateWorkspace(
-                                removeDirectory(
-                                  latestWorkspaces.current.find(
-                                    (w) => w.id === workspace.id,
-                                  )!,
-                                  directory,
-                                ),
-                              );
-                            } catch (cause) {
-                              setError((cause as Error).message);
-                              return;
-                            }
-                            setDirectory(parentPath(directory));
-                            setQuery("");
-                          }}
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      )}
+                    <div className="file-actions">
+                      {targetFolder &&
+                        isEmptyDirectory(workspace, targetFolder) && (
+                          <button
+                            aria-label="Delete folder"
+                            title="Delete folder"
+                            disabled={disabled}
+                            onClick={() => {
+                              try {
+                                updateWorkspace(
+                                  removeDirectory(
+                                    latestWorkspaces.current.find(
+                                      (w) => w.id === workspace.id,
+                                    )!,
+                                    targetFolder,
+                                  ),
+                                );
+                              } catch (cause) {
+                                setError((cause as Error).message);
+                                return;
+                              }
+                              setTargetFolder(parentPath(targetFolder));
+                            }}
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        )}
                       <button
                         aria-label="New folder"
                         title="New folder"
@@ -1196,78 +1191,95 @@ export default function App() {
                     </div>
                   </div>
                   <div className="file-list">
-                    {localDirectories.map((path) => (
-                      <button
-                        className="file-row folder-row"
-                        key={path}
-                        onClick={() => {
-                          setDirectory(path);
-                          setQuery("");
-                        }}
-                      >
-                        <Folder size={18} />
-                        <span>{fileName(path)}</span>
-                        <span className="chevron">›</span>
-                      </button>
-                    ))}
-                    {localFiles.map((file) => (
-                      <button
-                        key={file.path}
-                        className={`file-row ${file.path === notePath ? "active" : ""}`}
-                        disabled={!!busy}
-                        onClick={() => setNotePath(file.path)}
-                      >
-                        <FileText size={17} />
-                        <span>
-                          {fileName(file.path)}
-                          <small>{notePreview(file, query)}</small>
-                        </span>
-                        {file.content !== file.base && (
-                          <span
-                            className="dirty-dot"
-                            aria-label="Uncommitted changes"
-                          />
-                        )}
-                      </button>
-                    ))}
-                    {localPdfs.map((entry) => (
-                      <button
-                        key={entry.path}
-                        className={`file-row ${entry.path === notePath ? "active" : ""}`}
-                        disabled={!!busy}
-                        onClick={() => setNotePath(entry.path)}
-                      >
-                        <FileType size={17} />
-                        <span>
-                          {fileName(entry.path)}
-                          <small>{describePdf(entry)}</small>
-                        </span>
-                      </button>
-                    ))}
-                    {!localDirectories.length &&
-                      !localFiles.length &&
-                      !localPdfs.length && (
-                        <div className="file-empty">
-                          <FileText size={25} />
-                          <p>
-                            {query
-                              ? "No matching notes, PDFs or folders."
-                              : "A fresh start."}
-                          </p>
-                          {!query && (
-                            <button
-                              className="text-button"
-                              disabled={disabled}
-                              onClick={() => openModal("note")}
-                            >
-                              Create a note
-                            </button>
+                    {treeRows.map((row) =>
+                      row.kind === "folder" ? (
+                        <button
+                          className="file-row folder-row"
+                          key={row.path}
+                          style={{ "--depth": row.depth } as CSSProperties}
+                          title={row.path}
+                          aria-expanded={row.expanded}
+                          aria-current={
+                            row.path === targetFolder ? "true" : undefined
+                          }
+                          onClick={() => {
+                            setTargetFolder(row.path);
+                            if (!query)
+                              setExpanded((current) => {
+                                const next = new Set(current);
+                                if (!next.delete(row.path)) next.add(row.path);
+                                return next;
+                              });
+                          }}
+                        >
+                          {row.expanded ? (
+                            <ChevronDown size={15} className="chevron" />
+                          ) : (
+                            <ChevronRight size={15} className="chevron" />
                           )}
-                        </div>
-                      )}
+                          <Folder size={17} />
+                          <span>{fileName(row.path)}</span>
+                        </button>
+                      ) : row.kind === "pdf" ? (
+                        <button
+                          key={row.entry.path}
+                          className={`file-row ${row.entry.path === notePath ? "active" : ""}`}
+                          style={{ "--depth": row.depth } as CSSProperties}
+                          disabled={!!busy}
+                          onClick={() => setNotePath(row.entry.path)}
+                        >
+                          <FileType size={17} />
+                          <span>
+                            {fileName(row.entry.path)}
+                            <small>{describePdf(row.entry)}</small>
+                          </span>
+                        </button>
+                      ) : (
+                        <button
+                          key={row.note.path}
+                          className={`file-row ${row.note.path === notePath ? "active" : ""}`}
+                          style={{ "--depth": row.depth } as CSSProperties}
+                          disabled={!!busy}
+                          onClick={() => setNotePath(row.note.path)}
+                        >
+                          <FileText size={17} />
+                          <span>
+                            {fileName(row.note.path)}
+                            <small>{notePreview(row.note, query)}</small>
+                          </span>
+                          {row.note.content !== row.note.base && (
+                            <span
+                              className="dirty-dot"
+                              aria-label="Uncommitted changes"
+                            />
+                          )}
+                        </button>
+                      ),
+                    )}
+                    {!treeRows.length && (
+                      <div className="file-empty">
+                        <FileText size={25} />
+                        <p>
+                          {query
+                            ? "No matching notes, PDFs or folders."
+                            : "A fresh start."}
+                        </p>
+                        {!query && (
+                          <button
+                            className="text-button"
+                            disabled={disabled}
+                            onClick={() => openModal("note")}
+                          >
+                            Create a note
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <footer className="file-footer">
-                    {localFiles.length} notes in this folder
+                    {workspace.notes.length}{" "}
+                    {workspace.notes.length === 1 ? "note" : "notes"} in this
+                    repository
                   </footer>
                 </section>
                 <div className="writing-area">
@@ -1330,8 +1342,7 @@ export default function App() {
                             path &&
                             workspace.notes.some((n) => n.path === path)
                           ) {
-                            setDirectory(parentPath(path));
-                            setQuery("");
+                            revealNote(path);
                             setNotePath(path);
                             setError("");
                           } else
@@ -1712,8 +1723,9 @@ export default function App() {
           {(modal === "note" || modal === "folder") && (
             <form onSubmit={createPath}>
               <p>
-                Create in <strong>{directory || "the repository root"}</strong>.
-                Nested paths are supported.
+                Create in{" "}
+                <strong>{targetFolder || "the repository root"}</strong>. Nested
+                paths are supported.
               </p>
               <label>
                 {modal === "note" ? "Note path" : "Folder path"}
