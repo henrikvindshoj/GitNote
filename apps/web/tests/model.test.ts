@@ -6,6 +6,7 @@ import {
   changes,
   deleteNote,
   discardNote,
+  fileTree,
   isEmptyDirectory,
   moveNote,
   noteMatchesQuery,
@@ -121,7 +122,7 @@ describe("repository addresses and paths", () => {
   });
 });
 
-describe("folder search", () => {
+describe("note search", () => {
   const note = {
     path: "ideas/Groceries.md",
     content: "# Shopping\n\nBuy oat milk and qa-unicorn-marker bread.\n",
@@ -174,6 +175,82 @@ describe("folder search", () => {
   });
 });
 
+describe("file tree", () => {
+  const note = (path: string, content = "") => ({ path, content, base: null });
+  const workspace: Workspace = {
+    ...fixture,
+    notes: [
+      note("README.md", "# Hello"),
+      note("ideas/advanced.md", "A tiny marker word"),
+      note("ideas/deep/plan.md", "Plans"),
+      note("journal/2026/today.md", "Today"),
+      note("zebra.md", "Stripes"),
+    ],
+    directories: ["empty", "ideas", "ideas/deep", "journal", "journal/2026"],
+  };
+  const rows = (expanded: string[], query = "") =>
+    fileTree(workspace, new Set(expanded), query).map((row) =>
+      row.kind === "folder"
+        ? `${row.depth} ${row.path}/ ${row.expanded ? "open" : "closed"}`
+        : `${row.depth} ${row.note.path}`,
+    );
+  it("shows only the root level, folders first, when nothing is expanded", () =>
+    expect(rows([])).toEqual([
+      "0 empty/ closed",
+      "0 ideas/ closed",
+      "0 journal/ closed",
+      "0 README.md",
+      "0 zebra.md",
+    ]));
+  it("lists expanded children beneath their folder with increasing depth", () =>
+    expect(rows(["ideas", "ideas/deep"])).toEqual([
+      "0 empty/ closed",
+      "0 ideas/ open",
+      "1 ideas/deep/ open",
+      "2 ideas/deep/plan.md",
+      "1 ideas/advanced.md",
+      "0 journal/ closed",
+      "0 README.md",
+      "0 zebra.md",
+    ]));
+  it("hides an expanded folder whose parent is collapsed", () =>
+    expect(rows(["journal/2026"])).toEqual(rows([])));
+  it("treats every ancestor of a note as a folder", () =>
+    expect(
+      fileTree(
+        { ...workspace, notes: [note("a/b/c.md")], directories: [] },
+        new Set(["a", "a/b"]),
+        "",
+      ),
+    ).toEqual([
+      { kind: "folder", path: "a", depth: 0, expanded: true },
+      { kind: "folder", path: "a/b", depth: 1, expanded: true },
+      { kind: "note", note: note("a/b/c.md"), depth: 2 },
+    ]));
+  it("shows notes matching by text with their ancestors expanded", () =>
+    expect(rows([], "MARKER")).toEqual([
+      "0 ideas/ open",
+      "1 ideas/advanced.md",
+    ]));
+  it("shows folders matching by name with their ancestors, and only matches beneath them", () =>
+    expect(rows([], "20")).toEqual([
+      "0 journal/ open",
+      "1 journal/2026/ closed",
+    ]));
+  it("matches note names and folder names together", () =>
+    expect(rows([], "DEEP")).toEqual([
+      "0 ideas/ open",
+      "1 ideas/deep/ closed",
+    ]));
+  it("ignores the expanded set while searching", () =>
+    expect(rows(["ideas", "journal", "journal/2026"], "plan")).toEqual([
+      "0 ideas/ open",
+      "1 ideas/deep/ open",
+      "2 ideas/deep/plan.md",
+    ]));
+  it("returns nothing when nothing matches", () =>
+    expect(rows(["ideas"], "absent")).toEqual([]));
+});
 describe("note deletion", () => {
   const synced: Workspace = {
     ...fixture,
