@@ -569,7 +569,9 @@ test("search reveals nested matches and restores the open folders when cleared",
   ).toHaveAttribute("aria-expanded", "false");
   await search.fill("absent");
   await expect(rows).toHaveCount(0);
-  await expect(page.getByText("No matching notes or folders.")).toBeVisible();
+  await expect(
+    page.getByText("No matching notes, PDFs or folders."),
+  ).toBeVisible();
   await search.fill("");
   await expect(rows).toHaveText(before);
   await expect(ideas).toHaveAttribute("aria-expanded", "false");
@@ -627,7 +629,7 @@ test("searches note names and unsaved note text across the repository", async ({
   const search = page.getByLabel("Search notes");
   const shopping = page.locator(".file-row", { hasText: "Shopping list.md" });
   const readme = page.locator(".file-row", { hasText: "README.md" });
-  const empty = page.getByText("No matching notes or folders.");
+  const empty = page.getByText("No matching notes, PDFs or folders.");
 
   await search.fill("qa-unicorn-marker");
   await expect(shopping).toBeVisible();

@@ -14,6 +14,7 @@ import {
   Plus,
   Folder,
   FileText,
+  FileType,
   Search,
   GitBranch,
   RefreshCw,
@@ -72,6 +73,8 @@ import {
   repositoryImageEntry,
   storeRepositoryImage,
 } from "./images";
+import { describePdf, viewablePdfs } from "./pdf";
+import PdfViewer from "./PdfViewer";
 import { loadWorkspaces, removeWorkspace, saveWorkspace } from "./storage";
 import { readRepositoryToken, saveRepositoryToken } from "./tokens";
 import {
@@ -393,6 +396,10 @@ export default function App() {
       ? `${workspace.fullName} (ID ${workspace.id})`
       : workspace?.fullName;
   const note = workspace?.notes.find((n) => n.path === notePath);
+  // One open path: it is either a note or a PDF from the stored tree.
+  const pdf = note
+    ? undefined
+    : workspace && viewablePdfs(workspace).find((e) => e.path === notePath);
   const discardTarget = workspace?.notes.find(
     (n) => n.path === discardPath && n.base !== null,
   );
@@ -868,7 +875,9 @@ export default function App() {
       setError((cause as Error).message);
     }
   }
-  const treeRows = workspace ? fileTree(workspace, expanded, query) : [];
+  const treeRows = workspace
+    ? fileTree(workspace, expanded, query, viewablePdfs(workspace))
+    : [];
   const sidebarToggle = (
     <button
       type="button"
@@ -1124,7 +1133,7 @@ export default function App() {
         ) : (
           <>
             {pane === "notes" ? (
-              <div className={`notes-layout ${note ? "has-note" : ""}`}>
+              <div className={`notes-layout ${note || pdf ? "has-note" : ""}`}>
                 <section className="file-panel" aria-label="Files">
                   <div className="file-controls">
                     <label className="search">
@@ -1211,6 +1220,20 @@ export default function App() {
                           <Folder size={17} />
                           <span>{fileName(row.path)}</span>
                         </button>
+                      ) : row.kind === "pdf" ? (
+                        <button
+                          key={row.entry.path}
+                          className={`file-row ${row.entry.path === notePath ? "active" : ""}`}
+                          style={{ "--depth": row.depth } as CSSProperties}
+                          disabled={!!busy}
+                          onClick={() => setNotePath(row.entry.path)}
+                        >
+                          <FileType size={17} />
+                          <span>
+                            {fileName(row.entry.path)}
+                            <small>{describePdf(row.entry)}</small>
+                          </span>
+                        </button>
                       ) : (
                         <button
                           key={row.note.path}
@@ -1238,7 +1261,7 @@ export default function App() {
                         <FileText size={25} />
                         <p>
                           {query
-                            ? "No matching notes or folders."
+                            ? "No matching notes, PDFs or folders."
                             : "A fresh start."}
                         </p>
                         {!query && (
@@ -1331,6 +1354,26 @@ export default function App() {
                           !!latestWorkspaces.current
                             .find((w) => w.id === workspace.id)
                             ?.notes.some((n) => n.path === path)
+                        }
+                      />
+                    </>
+                  ) : pdf ? (
+                    <>
+                      <button
+                        className="mobile-back text-button"
+                        onClick={() => setNotePath("")}
+                      >
+                        <ArrowLeft size={16} />
+                        Back to notes
+                      </button>
+                      <PdfViewer
+                        key={`${workspace.id}:${pdf.path}`}
+                        entry={pdf}
+                        online={online}
+                        download={(sha) =>
+                          new GitHubClient(
+                            repositoryTokens.get(workspace.id) ?? "",
+                          ).downloadBlob(workspace.id, sha)
                         }
                       />
                     </>

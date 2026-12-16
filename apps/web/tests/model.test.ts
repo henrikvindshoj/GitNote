@@ -17,6 +17,7 @@ import {
   requiresSource,
   restoreNote,
   safePath,
+  type TreeEntry,
   type Workspace,
 } from "../src/model";
 const image = {
@@ -188,11 +189,11 @@ describe("file tree", () => {
     ],
     directories: ["empty", "ideas", "ideas/deep", "journal", "journal/2026"],
   };
-  const rows = (expanded: string[], query = "") =>
-    fileTree(workspace, new Set(expanded), query).map((row) =>
+  const rows = (expanded: string[], query = "", pdfs: TreeEntry[] = []) =>
+    fileTree(workspace, new Set(expanded), query, pdfs).map((row) =>
       row.kind === "folder"
         ? `${row.depth} ${row.path}/ ${row.expanded ? "open" : "closed"}`
-        : `${row.depth} ${row.note.path}`,
+        : `${row.depth} ${row.kind === "pdf" ? row.entry.path : row.note.path}`,
     );
   it("shows only the root level, folders first, when nothing is expanded", () =>
     expect(rows([])).toEqual([
@@ -250,6 +251,31 @@ describe("file tree", () => {
     ]));
   it("returns nothing when nothing matches", () =>
     expect(rows(["ideas"], "absent")).toEqual([]));
+  const pdf = (path: string): TreeEntry => ({
+    path,
+    mode: "100644",
+    type: "blob",
+    sha: `sha-${path}`,
+  });
+  const pdfs = [pdf("Zine.pdf"), pdf("ideas/Guide.pdf"), pdf("scans/a.pdf")];
+  it("lists PDFs after the notes of their folder, and their folders", () =>
+    expect(rows(["ideas"], "", pdfs)).toEqual([
+      "0 empty/ closed",
+      "0 ideas/ open",
+      "1 ideas/deep/ closed",
+      "1 ideas/advanced.md",
+      "1 ideas/Guide.pdf",
+      "0 journal/ closed",
+      "0 scans/ closed",
+      "0 README.md",
+      "0 zebra.md",
+      "0 Zine.pdf",
+    ]));
+  it("matches PDFs by name with their ancestors expanded", () =>
+    expect(rows([], "GUIDE", pdfs)).toEqual([
+      "0 ideas/ open",
+      "1 ideas/Guide.pdf",
+    ]));
 });
 describe("note deletion", () => {
   const synced: Workspace = {
