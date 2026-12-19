@@ -2639,7 +2639,7 @@ test("auto sync commits pending changes on the interval without interrupting the
     await fillAuthor(page);
     const checkbox = dialog.getByRole("checkbox", { name: "Auto sync" });
     await expect(checkbox).toHaveAccessibleDescription(
-      /While GitNote is open in this browser, auto sync commits and pushes all changes to main with the message “Update notes” and the author above\. It never overwrites remote changes\./,
+      /auto sync downloads newer commits from main when the working copy is clean\. With local changes, it commits and pushes/,
     );
     await checkbox.check();
     await dialog.getByLabel("Interval").selectOption({ label: "Every minute" });
@@ -2751,12 +2751,91 @@ test("auto sync skips silently when it cannot or should not sync", async ({
   await expect(
     page.getByRole("button", { name: "Changes 0", exact: true }),
   ).toBeVisible();
-  await expectSkipped();
+  const branch = page.waitForRequest("**/git/ref/heads/main");
+  await page.clock.runFor("01:01");
+  await branch;
+  await settle(page);
+  expect(requests).toEqual([
+    "GET /repositories/1",
+    "GET /repositories/1/git/ref/heads/main",
+  ]);
+  expect(writes).toEqual([]);
 
   await source.fill("# Auto synced\n");
   await page.clock.runFor("01:01");
   await expect(page.getByText("Synced 1 note to GitHub.")).toBeVisible();
   expect(writePaths(writes)).toEqual(syncWrites);
+});
+
+test("auto sync downloads newer commits for a clean public copy", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const writes = await mockGitHub(page);
+  await addRepository(page);
+  await page.getByRole("button", { name: /README.md/ }).click();
+  const editor = page.getByRole("textbox", { name: "Note content" });
+  await expect(editor).toContainText("A place for ideas");
+  await setAutoSync(page, async (dialog) => {
+    await expect(dialog.getByLabel("Author name")).toHaveValue("");
+    await dialog.getByRole("checkbox", { name: "Auto sync" }).check();
+    await dialog.getByLabel("Interval").selectOption({ label: "Every minute" });
+  });
+  await advanceRemote(page);
+  await page.clock.runFor("01:01");
+  await expect(
+    page.getByText("Updated 1 note from GitHub", { exact: false }),
+  ).toBeVisible();
+  await expect(editor).toContainText("Changed on GitHub");
+  await expect(
+    page.getByRole("button", { name: "Changes 0", exact: true }),
+  ).toBeVisible();
+  expect(writes).toEqual([]);
+
+  await page.reload();
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await expect(page.getByLabel("Markdown source")).toHaveValue(
+    "# Changed on GitHub\n",
+  );
+});
+
+test("auto sync leaves a local edit made during a download pending", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const writes = await mockGitHub(page);
+  await addRepository(page);
+  await page.getByRole("button", { name: /README.md/ }).click();
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  const source = page.getByLabel("Markdown source");
+  await advanceRemote(page);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/git/blobs/readme2", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await turnOnAutoSync(page);
+  const download = page.waitForRequest("**/git/blobs/readme2");
+  await page.clock.runFor("01:01");
+  await download;
+  await source.fill("# Written during download\n");
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+  const downloaded = page.waitForResponse("**/git/blobs/readme2");
+  release();
+  await downloaded;
+  await settle(page);
+  await expect(source).toHaveValue("# Written during download\n");
+  await expect(
+    page.getByRole("button", { name: "Changes 1", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Updated 1 note from GitHub", { exact: false }),
+  ).toHaveCount(0);
+  expect(writes).toEqual([]);
 });
 
 test("auto sync keeps edits made while it runs", async ({ page }) => {

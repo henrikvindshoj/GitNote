@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   EditorContent,
   useEditor,
   useEditorState,
   type Editor,
   type JSONContent,
+  type UseEditorOptions,
 } from "@tiptap/react";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
@@ -172,6 +173,7 @@ export function downloadText(
 
 export default function NoteEditor({
   note,
+  snapshotVersion,
   onChange,
   disabled,
   findImage,
@@ -183,6 +185,7 @@ export default function NoteEditor({
   hasNote,
 }: {
   note: Note;
+  snapshotVersion: number;
   onChange: (content: string) => void;
   disabled: boolean;
   findImage: (path: string) => LocalImage | undefined;
@@ -195,20 +198,18 @@ export default function NoteEditor({
 }) {
   const latest = useRef({ note, findImage, onPasteImage, loadImage });
   latest.current = { note, findImage, onPasteImage, loadImage };
-  const imageUrls = useRef(new Map<string, string>());
-  // Each path is requested at most once while the note is open; reopening it tries again.
-  const requestedImages = useRef(new Set<string>());
+  const imageUrls = useMemo(() => new Map<string, string>(), [snapshotVersion]);
+  const requestedImages = useMemo(() => new Set<string>(), [snapshotVersion]);
   const editorRef = useRef<Editor | null>(null);
   useEffect(() => {
-    const urls = imageUrls.current;
     return () => {
-      for (const url of urls.values()) URL.revokeObjectURL(url);
-      urls.clear();
+      for (const url of imageUrls.values()) URL.revokeObjectURL(url);
+      imageUrls.clear();
     };
-  }, []);
+  }, [imageUrls]);
   function requestImage(path: string) {
-    if (requestedImages.current.has(path)) return;
-    requestedImages.current.add(path);
+    if (requestedImages.has(path)) return;
+    requestedImages.add(path);
     void latest.current.loadImage(path).then((stored) => {
       const editor = editorRef.current;
       if (stored && editor && !editor.isDestroyed)
@@ -221,14 +222,14 @@ export default function NoteEditor({
     const path = resolveImagePath(latest.current.note.path, src);
     const image = path ? latest.current.findImage(path) : undefined;
     if (image) {
-      let url = imageUrls.current.get(image.path);
+      let url = imageUrls.get(image.path);
       if (!url) {
         url = URL.createObjectURL(
           new Blob([image.bytes as Uint8Array<ArrayBuffer>], {
             type: image.type,
           }),
         );
-        imageUrls.current.set(image.path, url);
+        imageUrls.set(image.path, url);
       }
       const img = document.createElement("img");
       img.src = url;
@@ -256,7 +257,7 @@ export default function NoteEditor({
   const [shownLink, setShownLink] = useState({ href: "", value: "" });
   const [urlInvalid, setUrlInvalid] = useState(false);
   const linkErrorId = useId();
-  const editor = useEditor({
+  const editorOptions: UseEditorOptions = {
     extensions: [
       StarterKit.configure({
         paragraph: false,
@@ -322,7 +323,8 @@ export default function NoteEditor({
     },
     onUpdate: ({ editor }) =>
       onChange(editor.markdown!.serialize(plainAutolinks(editor.getJSON()))),
-  });
+  };
+  const editor = useEditor(editorOptions, [snapshotVersion]);
   editorRef.current = editor;
   const linkHref = useEditorState({
     editor,

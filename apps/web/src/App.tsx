@@ -124,6 +124,7 @@ const pendingCount = (workspace: Workspace) =>
 type AutoSyncTarget = {
   copy: Workspace;
   token: string;
+  push: boolean;
   author: string;
   email: string;
 };
@@ -245,6 +246,8 @@ export default function App() {
   latestWorkspaces.current = workspaces;
   const [selected, setSelected] = useState("");
   const [notePath, setNotePath] = useState("");
+  // Reload the editor's Markdown and image views after applying a remote snapshot.
+  const [editorVersion, setEditorVersion] = useState(0);
   // The folders open in the file tree, and the folder that New note, New folder and Delete folder act on.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [targetFolder, setTargetFolder] = useState("");
@@ -421,22 +424,21 @@ export default function App() {
   const autoSyncTarget = useRef<() => AutoSyncTarget | undefined>(undefined);
   autoSyncTarget.current = () => {
     const copy = latestWorkspaces.current.find((w) => w.id === selected);
-    const token = repositoryTokens.get(selected);
+    const token = repositoryTokens.get(selected) ?? "";
     if (
       autoSync.enabled &&
       copy &&
-      pendingCount(copy) &&
       online &&
       hasLock &&
-      token &&
-      author.trim() &&
-      validEmail(email) &&
       !busy &&
       !modal &&
       !document.querySelector("dialog[open]") &&
       copy !== autoSyncFailedCopy.current
-    )
-      return { copy, token, author, email };
+    ) {
+      const push = pendingCount(copy) > 0;
+      if (!push || (token && author.trim() && validEmail(email)))
+        return { copy, token, push, author, email };
+    }
   };
   const autoSyncTick = useRef<() => Promise<void>>(undefined);
   autoSyncTick.current = async () => {
@@ -449,23 +451,54 @@ export default function App() {
       const sent = target.copy;
       setAutoSyncing(true);
       try {
-        const synced = await new GitHubClient(target.token).sync(
-          sent,
-          "Update notes",
-          target.author,
-          target.email,
-          async (repository) => {
-            await persistVerifiedRepository(repository);
-          },
-        );
-        // Read and replace the newest copy in one step so edits made during the sync are kept.
-        const current = latestWorkspaces.current.find((w) => w.id === sent.id);
-        if (!current) return;
-        updateWorkspace(applySyncResult(sent, synced, current));
+        const client = new GitHubClient(target.token);
+        const verifyRepository = async (repository: Repository) => {
+          await persistVerifiedRepository(repository);
+        };
+        let message: string | undefined;
+        if (target.push) {
+          const synced = await client.sync(
+            sent,
+            "Update notes",
+            target.author,
+            target.email,
+            verifyRepository,
+          );
+          // Keep edits made while the upload was in flight.
+          const current = latestWorkspaces.current.find(
+            (w) => w.id === sent.id,
+          );
+          if (!current) return;
+          updateWorkspace(applySyncResult(sent, synced, current));
+          message = syncedNotice(sent, synced.head);
+        } else {
+          const remote = await client.fetchUpdate(sent, verifyRepository);
+          if (remote) {
+            const current = autoSyncTarget.current?.();
+            // The download was started on a clean copy. Defer applying it if
+            // the user started editing or changed repositories in the meantime.
+            if (
+              unsaved.current ||
+              !current ||
+              current.push ||
+              current.copy.id !== sent.id ||
+              current.copy.head !== sent.head ||
+              current.token !== target.token
+            )
+              return;
+            const next = applyUpdate(current.copy, remote, new Map());
+            updateWorkspace(next);
+            setEditorVersion((version) => version + 1);
+            message = updatedNotice(current.copy, next);
+          }
+        }
         const failure = autoSyncError.current;
         autoSyncError.current = "";
         if (failure) setError((shown) => (shown === failure ? "" : shown));
-        setNotice(syncedNotice(sent, synced.head));
+        if (message) {
+          await writes.current;
+          if (!failedSaves.current.has(sent.id)) setNotice(message);
+        }
       } catch (cause) {
         autoSyncFailedCopy.current = sent;
         autoSyncError.current =
@@ -673,7 +706,13 @@ export default function App() {
         repositoryTokens.get(id) ?? "",
       ).downloadBlob(id, entry.sha);
       const current = latestWorkspaces.current.find((w) => w.id === id);
-      if (!current) return false;
+      const currentEntry = current?.entries.find((item) => item.path === path);
+      if (
+        !current ||
+        currentEntry?.sha !== entry.sha ||
+        currentEntry.mode !== entry.mode
+      )
+        return false;
       const next = storeRepositoryImage(current, path, bytes);
       if (next !== current) updateWorkspace(next);
       return true;
@@ -744,6 +783,7 @@ export default function App() {
     }
     const next = applyUpdate(current, remote, choices);
     updateWorkspace(next);
+    setEditorVersion((version) => version + 1);
     await writes.current;
     if (unsaved.current) return;
     setModal(null);
@@ -1295,6 +1335,7 @@ export default function App() {
                       <NoteEditor
                         key={`${workspace.id}:${note.path}`}
                         note={note}
+                        snapshotVersion={editorVersion}
                         disabled={disabled}
                         onChange={(content) => {
                           const current = latestWorkspaces.current.find(
@@ -1402,7 +1443,9 @@ export default function App() {
                   <p>
                     {pendingTotal
                       ? `${pendingTotal} changed ${pendingTotal === 1 ? "file" : "files"} waiting to be committed to ${workspace.branch}.`
-                      : `Your working copy has no uncommitted changes. GitNote has not checked GitHub for newer commits on ${workspace.branch}.`}
+                      : autoSync.enabled
+                        ? `Your working copy has no uncommitted changes. Auto sync checks GitHub for newer commits on ${workspace.branch}.`
+                        : `Your working copy has no uncommitted changes. GitNote has not checked GitHub for newer commits on ${workspace.branch}.`}
                   </p>
                 </div>
                 {dirty.map((n) => (
@@ -1512,9 +1555,9 @@ export default function App() {
                   Sync commits all changed{" "}
                   {pending.length ? "notes and images" : "notes"}. It does not
                   pull remote changes: use Update from GitHub in Sync changes to
-                  get newer commits. Auto sync, when turned on in Sync changes,
-                  commits the same way while GitNote is open. Empty folders stay
-                  local until they contain a committed note.
+                  get newer commits. Auto sync also checks GitHub when the
+                  working copy is clean. Empty folders stay local until they
+                  contain a committed note.
                 </p>
               </section>
             )}
@@ -1924,10 +1967,10 @@ export default function App() {
                 </select>
               </label>
               <p className="muted" id="auto-sync-hint">
-                While GitNote is open in this browser, auto sync commits and
-                pushes all changes to {workspace.branch} with the message
-                “Update notes” and the author above. It never overwrites remote
-                changes.
+                While GitNote is open, auto sync downloads newer commits from{" "}
+                {workspace.branch} when the working copy is clean. With local
+                changes, it commits and pushes with the message “Update notes”
+                and the author above.
               </p>
               <div className="dialog-actions sync-actions">
                 <button
