@@ -23,20 +23,20 @@
     "@tiptap/pm": "^3.35.2",
     "@tiptap/react": "^3.35.2",
     "@tiptap/starter-kit": "^3.35.2",
-    "lucide-react": "^1.93.0",
+    "lucide-react": "^1.94.0",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "fake-indexeddb": "^6.2.9",
     "prettier": "^3.10.3",
-    "typescript": "~7.0.2",
+    "typescript": "~7.1.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"
   }
