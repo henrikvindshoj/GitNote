@@ -1,8 +1,12 @@
 # Deploy git-note Web on Simply.com
 
-git-note Web's production origin is `https://git-note.vindshoej.dk/`. The deployment workflow tests the locked npm install with the dependency audit, formatting, unit tests, type checking, production build, and Playwright. A separate production job downloads that run's checked `apps/web/dist/` artifact. The existing Web workflow continues to run independently.
+git-note Web's production origin is `https://git-note.vindshoej.dk/`. The deployment workflow tests the locked npm install with the dependency audit, formatting, unit tests, type checking, production build, and Playwright. The TEST job deploys the checked artifact to https://test-git-note.vindshoej.dk/. Verify the latest main run there, then choose **Review deployments → production → Approve and deploy** in the same run. PROD downloads the identical artifact by ID and rechecks every live TEST file before publishing. Reject outdated runs. After seven days, run main again and repeat verification.
+
+The two origins have separate browser storage and service workers. Use a disposable repository for TEST. Sync writes to the actual GitHub repository you select. The existing Web workflow continues to run independently.
 
 ## One-time hosting setup
+
+Apply these steps to both sites. For TEST substitute `test-git-note.vindshoej.dk` and `/test-git-note` throughout. Keep their folders separate.
 
 1. Confirm that the Simply.com product includes Apache web hosting and FTPS. In **Website → Subdomains**, create `git-note.vindshoej.dk` and map it to a dedicated folder named `git-note`, separate from the main site's `public_html`. Simply.com fixes the folder mapping when creating a subdomain. [Simply.com subdomain setup](https://www.simply.com/en/support/faq/general/111-setting-up-subdomains/)
 2. At the authoritative DNS provider, check the records for `git-note` in the `vindshoej.dk` zone. Use the A record pointing to the web server shown for this hosting product. Set an AAAA record only if Simply.com provides the product's IPv6 address. Remove any conflicting record for this hostname and leave the apex, mail, and other subdomains alone. [Simply.com DNS records](https://www.simply.com/en/support/faq/domain/339-about-dns-records/)
@@ -13,13 +17,14 @@ git-note Web's production origin is `https://git-note.vindshoej.dk/`. The deploy
 
 ## One-time GitHub setup
 
-Create an environment named `production` in **Settings → Environments**. Restrict its deployment branches to the repository's default branch. Configure these values directly in GitHub.
+Create `TEST` and `production` in **Settings → Environments**. Restrict both to `main`. Require the owner as reviewer for `production`, allow self-review and disable administrator bypass. Leave TEST automatic. Configure these values directly in GitHub.
 
 | Location | Kind | Name | Value |
 | --- | --- | --- | --- |
-| `production` | Environment secret | `SIMPLY_FTP_USERNAME` | Simply.com product FTP username |
-| `production` | Environment secret | `SIMPLY_FTP_PASSWORD` | Simply.com product FTP password |
-| `production` | Environment variable | `SIMPLY_REMOTE_DIR` | Verified absolute FTP directory ending in `/git-note` |
+| Both environments | Environment secret | `SIMPLY_FTP_USERNAME` | Simply.com product FTP username |
+| Both environments | Environment secret | `SIMPLY_FTP_PASSWORD` | Simply.com product FTP password |
+| `production` | Environment variable | `SIMPLY_REMOTE_DIR` | `/git-note` |
+| `TEST` | Environment variable | `SIMPLY_REMOTE_DIR` | `/test-git-note` |
 | **Secrets and variables → Actions → Variables** | Repository variable | `SIMPLY_DEPLOY_ENABLED` | `true` once the hosting setup is ready |
 
 After setup, push to the default branch or select it under **Actions → Deploy git-note Web → Run workflow**. Pull requests and other branches run applicable checks. Only a successful, enabled default-branch run can reach publication, and the deploy job checks the current default-branch head before connecting. FTP credentials are available only in the publishing step. The app needs no GitHub token in CI or in its build.

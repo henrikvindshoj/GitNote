@@ -12,8 +12,17 @@ import ssl
 from urllib.parse import urljoin
 from uuid import uuid4
 
-HOST = "git-note.vindshoej.dk"
-ORIGIN = f"https://{HOST}"
+FOLDERS = {"TEST": "test-git-note", "PROD": "git-note"}
+
+
+def target_host(target, remote):
+    folder = FOLDERS.get(target)
+    if not folder or remote not in ("/" + folder, "/" + folder + "/"):
+        raise ValueError("Check GIT_NOTE_TARGET and the dedicated SIMPLY_REMOTE_DIR.")
+    return f"{folder}.vindshoej.dk"
+
+
+TEST_HOST = target_host("TEST", "/test-git-note")
 HEADER_NAMES = {
     "Content-Security-Policy",
     "X-Frame-Options",
@@ -80,16 +89,16 @@ def request(connection, path):
         connection.close()
 
 
-def verify_redirect():
+def verify_redirect(host):
     for path in ENTRY_POINTS:
-        status, headers, _ = request(HTTPConnection(HOST, timeout=30), path)
-        destination = urljoin(f"http://{HOST}{path}", headers.get("Location", ""))
-        if status not in (301, 302, 307, 308) or destination != f"{ORIGIN}{path}":
-            raise ValueError(f"HTTP {path} must redirect to {ORIGIN}{path}.")
+        status, headers, _ = request(HTTPConnection(host, timeout=30), path)
+        destination = urljoin(f"http://{host}{path}", headers.get("Location", ""))
+        if status not in (301, 302, 307, 308) or destination != f"https://{host}{path}":
+            raise ValueError(f"HTTP {path} must redirect to https://{host}{path}.")
 
 
-def fetch(path):
-    status, headers, body = request(HTTPSConnection(HOST, timeout=30), path)
+def fetch(host, path):
+    status, headers, body = request(HTTPSConnection(host, timeout=30), path)
     if status != 200:
         raise ValueError("Expected HTTP 200 from the git-note HTTPS origin.")
     return headers, body
@@ -100,10 +109,10 @@ def verify_content_type(headers, url, allowed):
         raise ValueError(f"Expected Content-Type {' or '.join(allowed)} at {url}.")
 
 
-def verify_release(policy, nonce, files=None):
+def verify_release(host, policy, nonce, files=None):
     for path, name in ENTRY_POINTS.items():
         for url in (path, f"{path}?git-note-deploy={nonce}"):
-            headers, body = fetch(url)
+            headers, body = fetch(host, url)
             for key, value in policy.items():
                 if headers.get_all(key) != [value]:
                     raise ValueError(f"Unexpected {key} on {url}.")
@@ -118,7 +127,7 @@ def verify_release(policy, nonce, files=None):
             if allowed:
                 urls.insert(0, f"/{name}")
             for url in urls:
-                headers, body = fetch(url)
+                headers, body = fetch(host, url)
                 if allowed:
                     verify_content_type(headers, url, allowed)
                 if body != files[name]:
@@ -144,12 +153,12 @@ def verify_assets_directory(ftp):
         raise ValueError("FTPS must report assets as a real directory in the git-note root.")
 
 
-def publish(ftp, files, nonce):
+def publish(ftp, files, nonce, host):
     probe = f"git-note-deploy-{nonce}.txt"
     proof = nonce.encode()
     try:
         ftp.storbinary(f"STOR {probe}", BytesIO(proof))
-        _, body = fetch(f"/{probe}")
+        _, body = fetch(host, f"/{probe}")
         if body != proof:
             raise ValueError("The FTPS directory does not map to the git-note HTTPS root.")
     except (ValueError, HTTPException, *all_errors):
@@ -178,31 +187,38 @@ def publish(ftp, files, nonce):
                 ftp.delete(temporary)
 
 
-def deploy(files, policy, remote, username, password):
-    remote = remote.rstrip("/")
-    if not re.fullmatch(rf"/(?:{SAFE_NAME}/)*git-note", remote) or not all(
+def deploy(files, policy, remote, username, password, target):
+    host = target_host(target, remote)
+    if not all(
         value and "\r" not in value and "\n" not in value
         for value in (username, password)
     ):
-        raise ValueError("Configure the production FTP credentials and absolute /git-note path.")
+        raise ValueError("Configure the environment FTP credentials.")
 
-    verify_redirect()
+    if target == "PROD":
+        print("Verifying that TEST still serves every file in this artifact.", flush=True)
+        verify_release(TEST_HOST, policy, uuid4().hex, files)
+
+    print("Checking redirects and security headers.", flush=True)
+    verify_redirect(host)
     nonce = uuid4().hex
-    verify_release(policy, nonce)
+    verify_release(host, policy, nonce)
     try:
         with FTP_TLS(context=ssl.create_default_context(), timeout=30) as ftp:
             ftp.connect("ftp.simply.com", 21)
             ftp.auth()
+            print("Authenticating over FTPS.", flush=True)
             ftp.login(username, password)
             ftp.prot_p()
             ftp.set_pasv(True)
-            ftp.cwd(remote)
-            publish(ftp, files, nonce)
+            ftp.cwd(remote.rstrip("/"))
+            print("Checking the folder mapping and uploading files.", flush=True)
+            publish(ftp, files, nonce, host)
     except all_errors:
         # Provider errors can contain account details.
         raise SystemExit("Verified FTPS connection or transfer failed.") from None
-    verify_redirect()
-    verify_release(policy, uuid4().hex, files)
+    verify_redirect(host)
+    verify_release(host, policy, uuid4().hex, files)
 
 
 def main():
@@ -218,6 +234,7 @@ def main():
                 os.environ.get("SIMPLY_REMOTE_DIR", ""),
                 os.environ.get("SIMPLY_FTP_USERNAME", ""),
                 os.environ.get("SIMPLY_FTP_PASSWORD", ""),
+                os.environ.get("GIT_NOTE_TARGET"),
             )
     except (HTTPException, OSError):
         raise SystemExit("Local artifact read or public HTTPS verification failed.") from None
