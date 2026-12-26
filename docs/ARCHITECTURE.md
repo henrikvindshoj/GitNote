@@ -2,7 +2,7 @@
 
 ## Monorepo boundaries
 
-GitNote uses a product monorepo rather than a shared-runtime monolith. Each client owns its UI, local persistence, and Git integration:
+git-note uses a product monorepo rather than a shared-runtime monolith. Each client owns its UI, local persistence, and Git integration:
 
 - `apps/ios`: SwiftUI, Keychain, Files integration, and libgit2.
 - `apps/android`: Kotlin/Compose client, JGit adapter, Android Keystore, and app-private working copies.
@@ -76,11 +76,11 @@ Tiptap handles common rich Markdown, including simple inline images that render 
 
 ## Dependency decision
 
-The MVP pins SwiftGitX 0.4.x, which wraps libgit2 and supports Apple platforms through Swift Package Manager. Its adapter is isolated in `GitEngine.swift`. This deliberately limits replacement cost if GitNote later adopts direct swift-libgit2 bindings for authenticated credential callbacks, more precise pull behavior, or Git LFS.
+The MVP pins SwiftGitX 0.4.x, which wraps libgit2 and supports Apple platforms through Swift Package Manager. Its adapter is isolated in `GitEngine.swift`. This deliberately limits replacement cost if git-note later adopts direct swift-libgit2 bindings for authenticated credential callbacks, more precise pull behavior, or Git LFS.
 
 ## Security boundaries
 
-- iOS GitHub OAuth tokens live only in Keychain. Android credentials are encrypted under Android Keystore. Web repository tokens (one optional fine-grained token per local copy) are saved in browser local storage, separate from notes in IndexedDB, until the token is cleared or the copy is removed. A saved token is readable by script running on the GitNote origin and by anyone with access to the browser profile. Clearing a token or removing a copy does not revoke the token on GitHub.
+- iOS GitHub OAuth tokens live only in Keychain. Android credentials are encrypted under Android Keystore. Web repository tokens (one optional fine-grained token per local copy) are saved in browser local storage, separate from notes in IndexedDB, until the token is cleared or the copy is removed. A saved token is readable by script running on the git-note origin and by anyone with access to the browser profile. Clearing a token or removing a copy does not revoke the token on GitHub.
 - Push tokens are passed to libgit2 through an in-memory credential callback and are never persisted in Git configuration.
 - HTTP uses GitHub's HTTPS API and standard URLSession trust handling.
 - Git URLs and resolved origin/push URLs must match the expected HTTPS GitHub repository, with no credentials, query, or fragment. Authenticated redirects are disabled.

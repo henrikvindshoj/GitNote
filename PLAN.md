@@ -1,17 +1,17 @@
-# GitNote product and implementation plan
+# git-note product and implementation plan
 
 > Implementation status: iOS and React web MVPs are available. The web client uses browser snapshots and GitHub API commits rather than filesystem clones. This document retains the broader product roadmap; see [development](docs/DEVELOPMENT.md) and the [web guide](apps/web/README.md) for what is implemented today.
 
 ## 1. Product definition
 
-GitNote is a local-first Git client for Markdown repositories. It connects to GitHub, keeps multiple repositories as ordinary working copies, provides a focused Markdown browsing and editing experience, and lets other editors such as Obsidian work with the same files.
+git-note is a local-first Git client for Markdown repositories. It connects to GitHub, keeps multiple repositories as ordinary working copies, provides a focused Markdown browsing and editing experience, and lets other editors such as Obsidian work with the same files.
 
 The initial product should target iPhone and iPad, with macOS support designed in from the beginning. The recommended implementation is a native Swift/SwiftUI app because Git integration, local file access, background work, Keychain storage, and Apple Files integration are central to the product.
 
 ### Product principles
 
 - **Local first:** cloned content remains usable without a network connection.
-- **Real Git:** repositories contain normal files and standard `.git` metadata; GitNote does not invent its own sync format.
+- **Real Git:** repositories contain normal files and standard `.git` metadata; git-note does not invent its own sync format.
 - **Interoperable:** users can open a working copy in Obsidian or another file-based Markdown editor.
 - **Safe by default:** destructive Git operations require explicit confirmation and recoverable operations are preferred.
 - **Progressive complexity:** basic edit/commit/push flows stay simple, while branches, diffs, and conflict tools are available when needed.
@@ -22,31 +22,31 @@ The initial product should target iPhone and iPad, with macOS support designed i
 ### Connect and clone
 
 1. The user signs in to GitHub.
-2. GitNote lists repositories the account can access and supports search/filtering.
+2. git-note lists repositories the account can access and supports search/filtering.
 3. The user selects a repository, branch, and local location.
-4. GitNote clones it and opens the Markdown file browser.
+4. git-note clones it and opens the Markdown file browser.
 
 ### Read and edit notes
 
 1. The user selects one of several local repositories.
-2. GitNote shows folders, Markdown files, and repository status.
+2. git-note shows folders, Markdown files, and repository status.
 3. The user reads rendered Markdown or edits the source.
-4. GitNote saves the file locally and marks the working copy as changed.
+4. git-note saves the file locally and marks the working copy as changed.
 
 ### Synchronize changes
 
 1. The user reviews changed files and diffs.
 2. The user stages all or selected files and writes a commit message.
-3. GitNote commits locally.
+3. git-note commits locally.
 4. The user fetches/pulls and then pushes to GitHub.
-5. If histories diverge, GitNote explains the situation and offers a guided resolution rather than silently rewriting history.
+5. If histories diverge, git-note explains the situation and offers a guided resolution rather than silently rewriting history.
 
 ### Work in Obsidian
 
 1. The user chooses **Open in Obsidian / Files** or selects a shared repository location.
 2. Obsidian reads and edits the same Markdown folder.
-3. GitNote detects those external changes and shows them in Git status.
-4. The user commits and pushes the external edits from GitNote.
+3. git-note detects those external changes and shows them in Git status.
+4. The user commits and pushes the external edits from git-note.
 
 The round trip in this final journey is a release-blocking capability, not an optional export feature.
 
@@ -81,15 +81,15 @@ The round trip in this final journey is a release-blocking capability, not an op
 
 ## 4. Resolve the highest-risk question first
 
-The largest product risk is not Markdown editing or GitHub authentication; it is allowing GitNote and Obsidian to safely edit the same repository on iPhone/iPad.
+The largest product risk is not Markdown editing or GitHub authentication; it is allowing git-note and Obsidian to safely edit the same repository on iPhone/iPad.
 
 Run a short interoperability spike before building the full app. Test these approaches with a small repository containing `.git`, nested folders, attachments, and Unicode filenames:
 
 1. A user-selected folder in iCloud Drive retained with a security-scoped bookmark.
-2. A Files/File Provider extension backed by GitNote's repository storage.
+2. A Files/File Provider extension backed by git-note's repository storage.
 3. An app-owned working copy plus explicit import/export, only as a fallback because it does not provide a true shared working copy.
 
-Validate each approach on physical iPhone and iPad devices, with GitNote suspended and relaunched, with iCloud temporarily offline, and with edits made alternately in both apps. Also verify which locations Obsidian can actually adopt as a vault. Choose the simplest approach that passes the round-trip tests. On macOS, use a normal user-selected directory with a retained security-scoped bookmark.
+Validate each approach on physical iPhone and iPad devices, with git-note suspended and relaunched, with iCloud temporarily offline, and with edits made alternately in both apps. Also verify which locations Obsidian can actually adopt as a vault. Choose the simplest approach that passes the round-trip tests. On macOS, use a normal user-selected directory with a retained security-scoped bookmark.
 
 Do not promise universal “Open in Obsidian” support until this spike passes. If iOS restrictions prevent a dependable shared folder, make the first public release macOS-first or clearly scope iOS interoperability to the supported storage location.
 
@@ -133,7 +133,7 @@ Keep the Git adapter narrow so the underlying library can be replaced if its App
 - Plain-text source is always canonical.
 - Source editor and deterministic rendered preview.
 - Relative links and images resolve against the current file/repository.
-- Front matter is preserved even when GitNote does not interpret every key.
+- Front matter is preserved even when git-note does not interpret every key.
 - Editor autosave is separate from Git commit history.
 
 ### Persistence
@@ -174,7 +174,7 @@ Assuming one experienced Apple-platform engineer, the MVP is approximately 12–
 - Complete the Obsidian/shared-folder experiment described above.
 - Record decisions in short architecture decision records.
 
-**Exit:** a physical-device demo clones a private test repository, an external editor changes a Markdown file, and GitNote detects the change.
+**Exit:** a physical-device demo clones a private test repository, an external editor changes a Markdown file, and git-note detects the change.
 
 ### Phase 1 — App foundation and accounts (week 2–3)
 
@@ -200,7 +200,7 @@ Assuming one experienced Apple-platform engineer, the MVP is approximately 12–
 - Implement coordinated filesystem access and external-change refresh.
 - Finish the supported Obsidian/Files workflow and in-app instructions.
 
-**Exit:** edits made in either GitNote or the supported external editor survive relaunch and are visible in both apps.
+**Exit:** edits made in either git-note or the supported external editor survive relaunch and are visible in both apps.
 
 ### Phase 4 — Complete Git workflow (week 8–11)
 
@@ -237,7 +237,7 @@ Assuming one experienced Apple-platform engineer, the MVP is approximately 12–
 
 ### Physical-device scenarios
 
-- GitNote and Obsidian editing the same vault in alternating foreground/background cycles.
+- git-note and Obsidian editing the same vault in alternating foreground/background cycles.
 - iCloud online/offline transitions and changes from a second Apple device.
 - Network loss during clone/fetch/push.
 - Token revocation and repository permission removal.
@@ -258,7 +258,7 @@ Assuming one experienced Apple-platform engineer, the MVP is approximately 12–
 
 - At least 95% of valid test repository clones complete or return an actionable error.
 - A user can manage at least 20 cloned repositories without cross-repository state or credential leakage.
-- A Markdown edit can round-trip GitNote → Obsidian → GitNote → commit → GitHub without copying files manually.
+- A Markdown edit can round-trip git-note → Obsidian → git-note → commit → GitHub without copying files manually.
 - No app action can silently discard uncommitted content.
 - The complete edit/commit/push flow is usable offline until the final network operation.
 - Common push rejection and merge-conflict cases explain what happened and preserve both versions.

@@ -1,4 +1,4 @@
-# Optional GitNote API
+# Optional git-note API
 
 No backend is required for the iOS MVP or the React web client. The web client talks directly to GitHub with a session-only personal access token.
 

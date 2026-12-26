@@ -1,5 +1,5 @@
 import type { Workspace } from "./model";
-const DB_NAME = "gitnote-web";
+const DB_NAME = "git-note-web";
 const STORE = "workspaces";
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -9,7 +9,7 @@ function open(): Promise<IDBDatabase> {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
     request.onblocked = () =>
-      reject(new Error("Close other GitNote tabs to update local storage."));
+      reject(new Error("Close other git-note tabs to update local storage."));
   });
 }
 async function transaction<T>(

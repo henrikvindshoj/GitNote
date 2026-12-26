@@ -502,7 +502,7 @@ describe("GitHub integration", () => {
       /^The remote branch has changed\. Your edits are safe locally\. Use Update from GitHub .*sync again\.$/,
     );
     await expect(sync).rejects.not.toThrow(
-      /export|outside GitNote|fresh copy/i,
+      /export|outside git-note|fresh copy/i,
     );
     expect(fetch).toHaveBeenCalledTimes(2);
   });

@@ -6,8 +6,8 @@ export interface AutoSyncSetting {
   minutes: AutoSyncMinutes;
 }
 
-const enabledKey = "gitnote-auto-sync";
-const intervalKey = "gitnote-auto-sync-interval";
+const enabledKey = "git-note-auto-sync";
+const intervalKey = "git-note-auto-sync-interval";
 export const autoSyncIntervals: AutoSyncMinutes[] = [1, 5, 10];
 
 // Resolve the browser storage inside each try: reading the global can throw too.

@@ -275,7 +275,7 @@ test("viewing a PDF creates no change and stores no PDF bytes", async ({
 
   const stored = await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("gitnote-web");
+      const request = indexedDB.open("git-note-web");
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });

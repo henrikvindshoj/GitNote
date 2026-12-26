@@ -1,4 +1,4 @@
-# GitNote for Android
+# git-note for Android
 
 Native Android client built with Kotlin and Jetpack Compose. It mirrors the core iOS workflow: connect a GitHub account, clone multiple public or private repositories as real local Git working copies, browse folders, edit Markdown in a rich editor, inspect changes, and synchronize safely.
 
@@ -30,7 +30,7 @@ Open `apps/android` as the project in Android Studio. The debug APK is generated
 - Dirty badges, changed-file review, fetch/fast-forward, stage-all, commit, and push.
 - Safe refusal when remote and local history diverge or a dirty copy is behind GitHub.
 
-The OAuth route uses the same public GitNote client ID as iOS and requests `public_repo`. A client secret is never embedded. Fine-grained tokens remain the recommended option for selected or private repositories.
+The OAuth route uses the same public git-note client ID as iOS and requests `public_repo`. A client secret is never embedded. Fine-grained tokens remain the recommended option for selected or private repositories.
 
 ## Android storage boundary
 

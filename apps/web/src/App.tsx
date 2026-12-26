@@ -98,9 +98,9 @@ type Modal =
   | "move"
   | "update"
   | null;
-const sidebarVisibilityKey = "gitnote-sidebar-visibility";
-const authorNameKey = "gitnote-author-name";
-const authorEmailKey = "gitnote-author-email";
+const sidebarVisibilityKey = "git-note-sidebar-visibility";
+const authorNameKey = "git-note-author-name";
+const authorEmailKey = "git-note-author-email";
 function readSetting(key: string) {
   try {
     return localStorage.getItem(key) ?? "";
@@ -340,19 +340,19 @@ export default function App() {
       } catch {
         if (active)
           setError(
-            "Browser storage is unavailable. Enable IndexedDB to use GitNote.",
+            "Browser storage is unavailable. Enable IndexedDB to use git-note.",
           );
       }
     };
     if (navigator.locks) {
       void navigator.locks.request(
-        "gitnote-workspace-writer",
+        "git-note-workspace-writer",
         { ifAvailable: true },
         async (lock) => {
           if (!active) return;
           if (!lock) {
             setError(
-              "GitNote is open in another tab. Close that tab, then reload here to protect your local edits.",
+              "git-note is open in another tab. Close that tab, then reload here to protect your local edits.",
             );
             return;
           }
@@ -949,11 +949,11 @@ export default function App() {
   return (
     <div className={`app-shell${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
       <aside id={sidebarId} className="sidebar">
-        <a className="brand" href="/" aria-label="GitNote home">
+        <a className="brand" href="/" aria-label="git-note home">
           <span className="brand-icon">
             <BookOpen size={23} />
           </span>
-          GitNote<span className="web-tag">WEB</span>
+          git-note<span className="web-tag">WEB</span>
         </a>
         <div className="sidebar-label">
           WORKING COPIES
@@ -1445,7 +1445,7 @@ export default function App() {
                       ? `${pendingTotal} changed ${pendingTotal === 1 ? "file" : "files"} waiting to be committed to ${workspace.branch}.`
                       : autoSync.enabled
                         ? `Your working copy has no uncommitted changes. Auto sync checks GitHub for newer commits on ${workspace.branch}.`
-                        : `Your working copy has no uncommitted changes. GitNote has not checked GitHub for newer commits on ${workspace.branch}.`}
+                        : `Your working copy has no uncommitted changes. git-note has not checked GitHub for newer commits on ${workspace.branch}.`}
                   </p>
                 </div>
                 {dirty.map((n) => (
@@ -1967,7 +1967,7 @@ export default function App() {
                 </select>
               </label>
               <p className="muted" id="auto-sync-hint">
-                While GitNote is open, auto sync downloads newer commits from{" "}
+                While git-note is open, auto sync downloads newer commits from{" "}
                 {workspace.branch} when the working copy is clean. With local
                 changes, it commits and pushes with the message “Update notes”
                 and the author above.
@@ -2001,7 +2001,7 @@ export default function App() {
           )}
           {modal === "update" && workspace && !update && (
             <p>
-              GitNote fetches the newest commit on{" "}
+              git-note fetches the newest commit on{" "}
               <strong>{workspace.branch}</strong> and keeps your local changes.
               Nothing is saved until the update is complete.
             </p>

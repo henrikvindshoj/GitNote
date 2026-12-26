@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "GitNote"
+rootProject.name = "git-note"
 include(":app")

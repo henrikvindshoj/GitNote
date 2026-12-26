@@ -1,6 +1,6 @@
 {
-  "name": "GitNote",
-  "short_name": "GitNote",
+  "name": "git-note",
+  "short_name": "git-note",
   "description": "Your Markdown notes, backed by GitHub.",
   "theme_color": "#4f46e5",
   "background_color": "#fafaf9",

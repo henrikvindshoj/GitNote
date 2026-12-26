@@ -1,4 +1,4 @@
-"""Publish a checked GitNote web artifact to its dedicated Simply.com origin."""
+"""Publish a checked git-note web artifact to its dedicated Simply.com origin."""
 
 import argparse
 from contextlib import suppress
@@ -91,7 +91,7 @@ def verify_redirect():
 def fetch(path):
     status, headers, body = request(HTTPSConnection(HOST, timeout=30), path)
     if status != 200:
-        raise ValueError("Expected HTTP 200 from the GitNote HTTPS origin.")
+        raise ValueError("Expected HTTP 200 from the git-note HTTPS origin.")
     return headers, body
 
 
@@ -102,7 +102,7 @@ def verify_content_type(headers, url, allowed):
 
 def verify_release(policy, nonce, files=None):
     for path, name in ENTRY_POINTS.items():
-        for url in (path, f"{path}?gitnote-deploy={nonce}"):
+        for url in (path, f"{path}?git-note-deploy={nonce}"):
             headers, body = fetch(url)
             for key, value in policy.items():
                 if headers.get_all(key) != [value]:
@@ -114,7 +114,7 @@ def verify_release(policy, nonce, files=None):
     if files is not None:
         for name in sorted(files.keys() - {"index.html", "sw.js"}):
             allowed = MIME_TYPES.get(Path(name).suffix)
-            urls = [f"/{name}?gitnote-deploy={nonce}"]
+            urls = [f"/{name}?git-note-deploy={nonce}"]
             if allowed:
                 urls.insert(0, f"/{name}")
             for url in urls:
@@ -141,17 +141,17 @@ def verify_assets_directory(ftp):
     if types != ["dir"] or len(entries) != 1 or not (
         re.fullmatch(r"d[rwxstST-]{9}[+@.]?", entries[0][0]) and entries[0][8] == "assets"
     ):
-        raise ValueError("FTPS must report assets as a real directory in the GitNote root.")
+        raise ValueError("FTPS must report assets as a real directory in the git-note root.")
 
 
 def publish(ftp, files, nonce):
-    probe = f"gitnote-deploy-{nonce}.txt"
+    probe = f"git-note-deploy-{nonce}.txt"
     proof = nonce.encode()
     try:
         ftp.storbinary(f"STOR {probe}", BytesIO(proof))
         _, body = fetch(f"/{probe}")
         if body != proof:
-            raise ValueError("The FTPS directory does not map to the GitNote HTTPS root.")
+            raise ValueError("The FTPS directory does not map to the git-note HTTPS root.")
     except (ValueError, HTTPException, *all_errors):
         # On failure, try to remove the unique probe without masking the error.
         with suppress(*all_errors):
@@ -166,7 +166,7 @@ def publish(ftp, files, nonce):
     order = sorted(files, key=lambda path: (path == "index.html", "/" not in path, path))
     try:
         for path in order:
-            temporary = f"{path}.gitnote-{nonce}.tmp"
+            temporary = f"{path}.git-note-{nonce}.tmp"
             staged[path] = temporary
             ftp.storbinary(f"STOR {temporary}", BytesIO(files[path]))
         for path in order:
@@ -223,7 +223,7 @@ def main():
         raise SystemExit("Local artifact read or public HTTPS verification failed.") from None
     except ValueError as error:
         raise SystemExit(str(error)) from None
-    print("Production artifact validated." if args.check else "GitNote HTTPS release verified.")
+    print("Production artifact validated." if args.check else "git-note HTTPS release verified.")
 
 
 if __name__ == "__main__":

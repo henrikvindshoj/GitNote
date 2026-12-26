@@ -19,14 +19,14 @@ describe("repository tokens", () => {
   it("saves and reads a token under the repository key", () => {
     const storage = memoryStorage();
     expect(saveRepositoryToken("1", "test-token", storage)).toBe(true);
-    expect(storage.items.get("gitnote-repository-token:1")).toBe("test-token");
+    expect(storage.items.get("git-note-repository-token:1")).toBe("test-token");
     expect(readRepositoryToken("1", storage)).toBe("test-token");
   });
   it("deletes the key when saving an empty token", () => {
     const storage = memoryStorage();
     saveRepositoryToken("1", "test-token", storage);
     expect(saveRepositoryToken("1", "", storage)).toBe(true);
-    expect(storage.items.has("gitnote-repository-token:1")).toBe(false);
+    expect(storage.items.has("git-note-repository-token:1")).toBe(false);
     expect(readRepositoryToken("1", storage)).toBe("");
   });
   it("keeps tokens for different repositories independent", () => {

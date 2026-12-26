@@ -1,6 +1,6 @@
-# GitNote development guide
+# git-note development guide
 
-GitNote is a local-first client for Markdown repositories hosted on GitHub. The native iPhone and iPad MVP is an app that can discover multiple GitHub repositories, create real local Git working copies, browse and edit Markdown, show working-tree changes, and expose its Documents directory through the Files app.
+git-note is a local-first client for Markdown repositories hosted on GitHub. The native iPhone and iPad MVP is an app that can discover multiple GitHub repositories, create real local Git working copies, browse and edit Markdown, show working-tree changes, and expose its Documents directory through the Files app.
 
 ## Repository layout
 
@@ -22,8 +22,8 @@ The platform folders are intentionally independent. UI and local Git behavior st
 
 Requirements: Xcode 26 or newer and iOS 17 or newer.
 
-1. Open `apps/ios/GitNote.xcodeproj`.
-2. Select the `GitNote` scheme and an iPhone or iPad simulator.
+1. Open `apps/ios/git-note.xcodeproj`.
+2. Select the `git-note` scheme and an iPhone or iPad simulator.
 3. Build and run.
 4. Create a fine-grained token as described in the [authentication guide](GITHUB_OAUTH.md).
 5. Open Account and choose **Connect selected repositories**. The optional OAuth route is for public repositories and requires a configured client ID.
@@ -92,4 +92,4 @@ Android applies the same exact-remote and safe-path boundaries. OAuth and person
 
 CI runs signed iOS simulator XCTest, Android unit/build checks, browser tests, and npm advisory checks. The security assessment and remediation status are in [the security report](security/ASSESSMENT-2026-09-06.md).
 
-The web app uses one optional fine-grained token per repository with Contents access, saved in browser local storage where script on the GitNote origin or anyone with access to the browser profile can read it. Downloaded notes, including private notes, stay in IndexedDB after the token is cleared. Pasted images are accepted only as PNG, JPEG, GIF, or WebP, identified by their file signature rather than the clipboard type or name, and are limited to 5 MB. Only relative paths inside the repository resolve to stored images, which render through `blob:` URLs. A repository image is fetched only when its path is a regular file in the stored tree, by that file's blob SHA through the repository-ID-bound API, and is checked by the same signature and 5 MB rules before it is stored; other image references are never fetched, and the content security policy is unchanged. Update from GitHub fetches the stored branch through the same repository-ID-bound API with the same limits and filters as the first download, and it never forces the branch. Relative note links resolve through the same path checks as images, against the note's folder, and open only a note in the working copy; anything else shows a not-found message. Clicks on relative and `/`-rooted links in the editor never navigate the browser, and the link dialog accepts only `https`, `http` and `mailto` addresses or relative paths to `.md` and `.markdown` notes inside the repository; a pasted percent-encoded path is kept as entered only when its decoded form passes the same path checks. See [web authentication](GITHUB_OAUTH.md#web-authentication).
+The web app uses one optional fine-grained token per repository with Contents access, saved in browser local storage where script on the git-note origin or anyone with access to the browser profile can read it. Downloaded notes, including private notes, stay in IndexedDB after the token is cleared. Pasted images are accepted only as PNG, JPEG, GIF, or WebP, identified by their file signature rather than the clipboard type or name, and are limited to 5 MB. Only relative paths inside the repository resolve to stored images, which render through `blob:` URLs. A repository image is fetched only when its path is a regular file in the stored tree, by that file's blob SHA through the repository-ID-bound API, and is checked by the same signature and 5 MB rules before it is stored; other image references are never fetched, and the content security policy is unchanged. Update from GitHub fetches the stored branch through the same repository-ID-bound API with the same limits and filters as the first download, and it never forces the branch. Relative note links resolve through the same path checks as images, against the note's folder, and open only a note in the working copy; anything else shows a not-found message. Clicks on relative and `/`-rooted links in the editor never navigate the browser, and the link dialog accepts only `https`, `http` and `mailto` addresses or relative paths to `.md` and `.markdown` notes inside the repository; a pasted percent-encoded path is kept as entered only when its decoded form passes the same path checks. See [web authentication](GITHUB_OAUTH.md#web-authentication).

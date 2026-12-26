@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest a change or new feature for GitNote
+description: Suggest a change or new feature for git-note
 labels: [enhancement]
 body:
   - type: markdown

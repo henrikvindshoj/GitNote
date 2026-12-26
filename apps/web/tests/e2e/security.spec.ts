@@ -22,7 +22,7 @@ for (const [index, content] of payloads.entries()) {
     await page.goto("/");
     await page.evaluate(async (content) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open("gitnote-web", 1);
+        const request = indexedDB.open("git-note-web", 1);
         request.onupgradeneeded = () =>
           request.result.createObjectStore("workspaces", { keyPath: "id" });
         request.onsuccess = () => resolve(request.result);
@@ -77,7 +77,7 @@ test("a relative image with no stored file loads nothing", async ({ page }) => {
   await page.goto("/");
   await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("gitnote-web", 1);
+      const request = indexedDB.open("git-note-web", 1);
       request.onupgradeneeded = () =>
         request.result.createObjectStore("workspaces", { keyPath: "id" });
       request.onsuccess = () => resolve(request.result);
@@ -119,7 +119,7 @@ test("a relative note link never navigates the browser", async ({
   await page.goto("/");
   await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("gitnote-web", 1);
+      const request = indexedDB.open("git-note-web", 1);
       request.onupgradeneeded = () =>
         request.result.createObjectStore("workspaces", { keyPath: "id" });
       request.onsuccess = () => resolve(request.result);

@@ -1,6 +1,6 @@
 type Appearance = "system" | "light" | "dark";
 
-const storageKey = "gitnote-appearance";
+const storageKey = "git-note-appearance";
 
 function readAppearance(): Appearance {
   try {

@@ -2,7 +2,7 @@
 
 ## Goal
 
-Prove the smallest useful GitNote loop on a physical iPhone or iPad:
+Prove the smallest useful git-note loop on a physical iPhone or iPad:
 
 1. Connect to GitHub or enter a public or private `owner/repository` address.
 2. Clone more than one real repository locally.
@@ -14,7 +14,7 @@ Prove the smallest useful GitNote loop on a physical iPhone or iPad:
 
 - [x] Public and authorized private GitHub repositories can be resolved and cloned.
 - [x] Multiple cloned repositories persist across app launches.
-- [x] A user can authorize GitNote through GitHub's OAuth device flow, with credentials stored in Keychain.
+- [x] A user can authorize git-note through GitHub's OAuth device flow, with credentials stored in Keychain.
 - [x] `.md` and `.markdown` files are discoverable without exposing `.git` internals.
 - [x] New Markdown files and optional parent folders can be created safely inside a working copy.
 - [x] Markdown opens in a directly editable, syntax-hiding surface with common formatting tools and secondary raw-source inspection.
@@ -36,9 +36,9 @@ Use a small public fixture repository containing nested Markdown, front matter, 
 3. Turn on airplane mode and open two Markdown files.
 4. Edit and save one file.
 5. Confirm the Changes view lists it.
-6. Open Files → On My iPhone → GitNote → Repositories.
+6. Open Files → On My iPhone → git-note → Repositories.
 7. Edit the file using a compatible external editor.
-8. Return to GitNote and refresh; confirm the external change remains present.
+8. Return to git-note and refresh; confirm the external change remains present.
 9. Sign in with GitHub, sync, and confirm the new commit appears on GitHub.
 
 ## Explicit limitations

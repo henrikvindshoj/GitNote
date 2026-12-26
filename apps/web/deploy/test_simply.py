@@ -12,7 +12,7 @@ import simply
 class DeploymentTests(unittest.TestCase):
     def setUp(self):
         self.files = {
-            "index.html": b"GitNote",
+            "index.html": b"git-note",
             "sw.js": b"// worker",
             "assets/editor.hash.js": b"// editor",
         }
@@ -102,10 +102,10 @@ class DeploymentTests(unittest.TestCase):
             max(i for i, method in enumerate(operations) if method == "storbinary"),
             operations.index("rename"),
         )
-        self.assertEqual(ftp.rename.call_args, call("index.html.gitnote-proof.tmp", "index.html"))
+        self.assertEqual(ftp.rename.call_args, call("index.html.git-note-proof.tmp", "index.html"))
         self.assertCountEqual([entry.args[1] for entry in ftp.rename.call_args_list], self.files)
         ftp.cwd.assert_not_called()
-        ftp.delete.assert_called_once_with("gitnote-deploy-proof.txt")
+        ftp.delete.assert_called_once_with("git-note-deploy-proof.txt")
 
     @patch("simply.fetch", return_value=(None, b"proof"))
     def test_failed_stage_only_cleans_temporary_uploads(self, fetch):
@@ -116,9 +116,9 @@ class DeploymentTests(unittest.TestCase):
             simply.publish(ftp, self.files, "proof")
         ftp.rename.assert_not_called()
         self.assertEqual(ftp.delete.call_args_list, [
-            call("gitnote-deploy-proof.txt"),
-            call("assets/editor.hash.js.gitnote-proof.tmp"),
-            call("sw.js.gitnote-proof.tmp"),
+            call("git-note-deploy-proof.txt"),
+            call("assets/editor.hash.js.git-note-proof.tmp"),
+            call("sw.js.git-note-proof.tmp"),
         ])
 
     def set_assets_listing(self, ftp, entry):
@@ -135,7 +135,7 @@ class DeploymentTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "real directory"):
                     simply.publish(ftp, self.files, "proof")
                 self.assertEqual(ftp.storbinary.call_count, 1)
-                self.assertEqual(ftp.storbinary.call_args.args[0], "STOR gitnote-deploy-proof.txt")
+                self.assertEqual(ftp.storbinary.call_args.args[0], "STOR git-note-deploy-proof.txt")
                 ftp.rename.assert_not_called()
 
     @patch("simply.request")
@@ -173,10 +173,10 @@ class DeploymentTests(unittest.TestCase):
         fetch.side_effect = lambda url: self.release_response(url, policy)
         simply.verify_release(policy, "proof", self.files)
         self.assertEqual(fetch.call_args_list, [
-            call("/"), call("/?gitnote-deploy=proof"),
-            call("/index.html"), call("/index.html?gitnote-deploy=proof"),
-            call("/sw.js"), call("/sw.js?gitnote-deploy=proof"),
-            call("/assets/editor.hash.js"), call("/assets/editor.hash.js?gitnote-deploy=proof"),
+            call("/"), call("/?git-note-deploy=proof"),
+            call("/index.html"), call("/index.html?git-note-deploy=proof"),
+            call("/sw.js"), call("/sw.js?git-note-deploy=proof"),
+            call("/assets/editor.hash.js"), call("/assets/editor.hash.js?git-note-deploy=proof"),
         ])
 
         def stale_asset(url):
@@ -222,7 +222,7 @@ class DeploymentTests(unittest.TestCase):
             ("/assets/editor.hash.js", "application/octet-stream", (self.files,)),
             ("/assets/editor.hash.css", "text/plain", (self.files,)),
         ):
-            for url in (path, f"{path}?gitnote-deploy=proof"):
+            for url in (path, f"{path}?git-note-deploy=proof"):
                 def respond(request_url):
                     headers, body = self.release_response(request_url, policy)
                     if request_url == url:

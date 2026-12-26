@@ -1,5 +1,5 @@
 name: Bug report
-description: Tell us about something in GitNote that isn't working
+description: Tell us about something in git-note that isn't working
 labels: [bug]
 body:
   - type: markdown
@@ -22,8 +22,8 @@ body:
     id: version
     attributes:
       label: Which version were you using?
-      description: For iPhone, iPad or Android, the GitNote app version if you know it. For the web app, your browser and its version.
-      placeholder: Safari 26 on macOS, or GitNote 1.0 on Android
+      description: For iPhone, iPad or Android, the git-note app version if you know it. For the web app, your browser and its version.
+      placeholder: Safari 26 on macOS, or git-note 1.0 on Android
     validations:
       required: false
   - type: textarea

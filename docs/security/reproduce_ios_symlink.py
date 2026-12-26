@@ -3,10 +3,10 @@
 from pathlib import Path
 import subprocess, tempfile
 root = Path(__file__).resolve().parents[2]
-with tempfile.TemporaryDirectory(prefix="gitnote-security-") as folder:
+with tempfile.TemporaryDirectory(prefix="git-note-security-") as folder:
     temp = Path(folder)
-    models = (root / "apps/ios/GitNote/Domain/Models.swift").read_text()
-    storage = (root / "apps/ios/GitNote/Infrastructure/WorkspaceStorage.swift").read_text()
+    models = (root / "apps/ios/git-note/Domain/Models.swift").read_text()
+    storage = (root / "apps/ios/git-note/Infrastructure/WorkspaceStorage.swift").read_text()
     for name in ("documentDirectory", "applicationSupportDirectory"):
         storage = storage.replace(f"FileManager.default.urls(for: .{name}, in: .userDomainMask)[0]", f'URL(fileURLWithPath: "{folder}/data")')
     harness = r'''@main struct Probe {

@@ -1,7 +1,7 @@
 // Each release's shell lives in its own cache, named after the bytes of its
 // index.html. The page is written last, so only a cache holding /index.html
 // is a complete release; the newest complete one is the offline copy.
-const SHELL_CACHE_PREFIX = "gitnote-shell-";
+const SHELL_CACHE_PREFIX = "git-note-shell-";
 const SHELL_FILES = ["/icon.svg", "/manifest.webmanifest"];
 let shellRefresh = Promise.resolve();
 
@@ -81,7 +81,7 @@ self.addEventListener("install", (event) => {
     fetch("/index.html", { cache: "no-store" })
       .then((response) => {
         if (!response.ok)
-          throw new Error("Could not load the GitNote application shell");
+          throw new Error("Could not load the git-note application shell");
         return cacheApplicationShell(response);
       })
       .then(() => self.skipWaiting()),

@@ -1,4 +1,4 @@
-name: Deploy GitNote Web
+name: Deploy git-note Web
 
 on:
   push:
@@ -48,7 +48,7 @@ jobs:
           github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
           vars.SIMPLY_DEPLOY_ENABLED == 'true'
         with:
-          name: gitnote-web-${{ github.sha }}
+          name: git-note-web-${{ github.sha }}
           path: apps/web/dist/
           include-hidden-files: true
           if-no-files-found: error
@@ -67,7 +67,7 @@ jobs:
       name: production
       url: https://git-note.vindshoej.dk
     concurrency:
-      group: gitnote-web-production
+      group: git-note-web-production
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,7 +75,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: gitnote-web-${{ github.sha }}
+          name: git-note-web-${{ github.sha }}
           path: apps/web/dist/
           digest-mismatch: error
       - name: Require current default-branch head

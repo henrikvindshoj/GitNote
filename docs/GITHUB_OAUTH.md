@@ -2,7 +2,7 @@
 
 ## Recommended: selected-repository tokens on iOS and Android
 
-In Account, create a fine-grained personal access token, select only the required repositories, grant Contents read/write (or read-only for downloads), and set an expiration date. Paste it into the secure field and choose **Connect selected repositories**. No OAuth client ID is needed for this option. GitNote validates the token with GitHub. iOS stores it using `WhenUnlockedThisDeviceOnly` Keychain accessibility; Android encrypts it with an AES-GCM key held by Android Keystore. This is the recommended path for public and private notebooks.
+In Account, create a fine-grained personal access token, select only the required repositories, grant Contents read/write (or read-only for downloads), and set an expiration date. Paste it into the secure field and choose **Connect selected repositories**. No OAuth client ID is needed for this option. git-note validates the token with GitHub. iOS stores it using `WhenUnlockedThisDeviceOnly` Keychain accessibility; Android encrypts it with an AES-GCM key held by Android Keystore. This is the recommended path for public and private notebooks.
 
 Disconnect removes the local credential; it does not revoke it on GitHub or delete downloaded notes. Account contains links to token and OAuth settings for revocation. Existing broad OAuth grants must be revoked there before reauthorizing if you want to remove their old permissions.
 
@@ -10,19 +10,19 @@ Disconnect removes the local credential; it does not revoke it on GitHub or dele
 
 The iOS and Android apps use GitHub's OAuth device flow. The app opens GitHub in the browser, displays a one-time code, polls at GitHub's required interval, validates the resulting user, and stores the access token in platform-protected credential storage. No client secret is embedded in either app.
 
-## Register GitNote
+## Register git-note
 
 1. Sign in to GitHub as the account that should own the OAuth App.
 2. Open [GitHub → Settings → Developer settings → OAuth Apps](https://github.com/settings/developers) and choose **New OAuth App**.
-3. Use `GitNote` as the application name.
-4. Use `https://github.com/henrikvindshoj/GitNote` for both the homepage and authorization callback URL. Device flow does not use the callback URL, but GitHub requires one when registering the app.
+3. Use `git-note` as the application name.
+4. Use `https://github.com/henrikvindshoj/git-note` for both the homepage and authorization callback URL. Device flow does not use the callback URL, but GitHub requires one when registering the app.
 5. Register the app, then enable **Device Flow** in its settings. Leave expiring user tokens disabled for this MVP; refresh-token rotation is not implemented yet.
 6. Copy the OAuth App's client ID. The client ID is public; do not create or embed a client secret for this flow.
 
 ## Configure Xcode
 
-1. Open `apps/ios/GitNote.xcodeproj`.
-2. Select the GitNote project, then the GitNote target.
+1. Open `apps/ios/git-note.xcodeproj`.
+2. Select the git-note project, then the git-note target.
 3. Open **Build Settings** and search for `GITHUB_OAUTH_CLIENT_ID`.
 4. Set it to the copied client ID for both Debug and Release.
 5. Build and run, open **Account**, and choose **Sign in with GitHub**.
@@ -37,9 +37,9 @@ Android requests the same `public_repo` scope, stores the resulting token using 
 
 ## Simulator signing
 
-Run GitNote from Xcode with normal code signing enabled. A simulator build created with
+Run git-note from Xcode with normal code signing enabled. A simulator build created with
 `CODE_SIGNING_ALLOWED=NO` can launch, but iOS will reject Keychain access with status
-`-34018`. The GitNote test suite includes a signed Keychain round-trip test to catch this.
+`-34018`. The git-note test suite includes a signed Keychain round-trip test to catch this.
 
 ## Web authentication
 
@@ -52,4 +52,4 @@ The React client connects directly to GitHub’s REST API. Each local copy has a
 
 Public repositories download anonymously. Sync needs the repository’s token. Branch protection and organization policies still apply to sync.
 
-Repository tokens are saved in this browser’s local storage until you clear the token in **Repository settings** or remove the local copy, so they survive reloads. A saved token is readable by any script that runs on the GitNote origin and by anyone with access to the browser profile. Use a fine-grained token limited to that one repository. Clearing a token in GitNote does not revoke it on GitHub; revoke it in GitHub’s token settings. If the browser blocks local storage, the token works until the page closes or reloads and GitNote reports that it could not be saved. Tokens are never stored with notes in IndexedDB or included in exports.
+Repository tokens are saved in this browser’s local storage until you clear the token in **Repository settings** or remove the local copy, so they survive reloads. A saved token is readable by any script that runs on the git-note origin and by anyone with access to the browser profile. Use a fine-grained token limited to that one repository. Clearing a token in git-note does not revoke it on GitHub; revoke it in GitHub’s token settings. If the browser blocks local storage, the token works until the page closes or reloads and git-note reports that it could not be saved. Tokens are never stored with notes in IndexedDB or included in exports.

@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.henrikvindshoj.gitnote"
+    namespace = "com.henrikvindshoj.git_note"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.henrikvindshoj.gitnote"
+        applicationId = "com.henrikvindshoj.git_note"
         minSdk = 26
         targetSdk = 37
         versionCode = 1

@@ -1,4 +1,4 @@
-# GitNote security assessment — 6 September 2026
+# git-note security assessment — 6 September 2026
 
 ## Remediation status — 6 September 2026
 
@@ -41,7 +41,7 @@ Severity describes plausible impact and prerequisites, not a claim that an unaut
 
 ### GN-01: symlink repository escape
 
-Locations: `apps/ios/GitNote/Infrastructure/WorkspaceStorage.swift:105`, `:114`, `:119`, `:145`, `:170`.
+Locations: `apps/ios/git-note/Infrastructure/WorkspaceStorage.swift:105`, `:114`, `:119`, `:145`, `:170`.
 
 The file service uses `standardizedFileURL` and a string path-prefix check. These do not resolve symbolic links. Enumeration skips symlink entries, but subsequent reads/writes and new-path creation independently accept paths with symlink ancestors. The new-note UI accepts a manually entered relative path, so hiding symlink folders does not protect creation.
 
@@ -66,7 +66,7 @@ Fix: validate resolved roots and targets, including existing parent components f
 
 ### GN-02: GitHub token is not bound to the Git destination
 
-Locations: `apps/ios/GitNote/Infrastructure/GitEngine.swift:219`, `:250`, `:286` (also clone at `:58`).
+Locations: `apps/ios/git-note/Infrastructure/GitEngine.swift:219`, `:250`, `:286` (also clone at `:58`).
 
 The credential callback ignores its URL parameter and supplies the stored GitHub token to any remote requesting username/password authentication. Push loads `origin` from the mutable local Git configuration; neither the remote URL nor a separate push URL is validated against the expected GitHub repository before transport. Initial redirects are explicitly enabled.
 
@@ -74,13 +74,13 @@ Attack prerequisite: a changed local remote/push URL, for example through Files/
 
 Fix: require HTTPS, exact host `github.com`, expected port, no URL credentials, and the expected owner/repository for clone, fetch, push URL, and credential use. Reject unexpected remotes before any connection. Disable cross-origin redirects, preferably disable authenticated redirects and resolve legitimate repository moves explicitly. Verify transport behavior on the exact bundled libgit2 revision; callback validation alone may be insufficient for redirects.
 
-The [libgit2 callback reference](https://libgit2.org/docs/reference/main/credential/git_credential_acquire_cb.html) documents the destination URL argument. An upstream [redirect disclosure advisory](https://github.com/libgit2/libgit2/security/advisories/GHSA-2889-x8f6-mc4x) describes callback/redirect confusion in a tested 1.9.0 revision. GitNote pins the `ibrahimcetin/libgit2` package at 1.9.2, revision `52287b0914f300f916b58fec80e13d8dd8f6824f`. Applicability of that advisory to this fork/revision was not established; it is a follow-up, not a confirmed vulnerable-version finding.
+The [libgit2 callback reference](https://libgit2.org/docs/reference/main/credential/git_credential_acquire_cb.html) documents the destination URL argument. An upstream [redirect disclosure advisory](https://github.com/libgit2/libgit2/security/advisories/GHSA-2889-x8f6-mc4x) describes callback/redirect confusion in a tested 1.9.0 revision. git-note pins the `ibrahimcetin/libgit2` package at 1.9.2, revision `52287b0914f300f916b58fec80e13d8dd8f6824f`. Applicability of that advisory to this fork/revision was not established; it is a follow-up, not a confirmed vulnerable-version finding.
 
 ### GN-03: broad iOS OAuth scope and credential lifecycle
 
-Location: `apps/ios/GitNote/Infrastructure/GitHubClient.swift:73`; `docs/GITHUB_OAUTH.md`; `AppModel.swift:126`.
+Location: `apps/ios/git-note/Infrastructure/GitHubClient.swift:73`; `docs/GITHUB_OAUTH.md`; `AppModel.swift:126`.
 
-The iOS device flow requests `repo`. This grants substantial access beyond the repositories the user chooses in GitNote, subject to the user's actual rights and organization policies. A token leak therefore affects more than the local notebook. The web instructions already recommend fine-grained tokens restricted to selected repositories.
+The iOS device flow requests `repo`. This grants substantial access beyond the repositories the user chooses in git-note, subject to the user's actual rights and organization policies. A token leak therefore affects more than the local notebook. The web instructions already recommend fine-grained tokens restricted to selected repositories.
 
 Fix: prefer a GitHub App installation model with selected repositories and minimal Contents permissions, or support fine-grained PATs as a nearer-term alternative. Clearly disclose the current scope. Disconnect deletes the local token but does not revoke it at GitHub; offer revocation guidance/action and avoid implying local deletion invalidates a stolen token. No embedded OAuth client secret was found. The OAuth client ID is public configuration, not a secret. See [GitHub OAuth scope documentation](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps).
 
@@ -98,7 +98,7 @@ Locations: `apps/web/index.html`, `apps/web/vite.config.ts`, `apps/web/README.md
 
 No checked-in CSP or hosting configuration establishes CSP, frame restrictions, HSTS, MIME-sniffing protection, or a referrer policy. Since the app has no deployment, this is a readiness gap, not evidence of a vulnerable production server. Vite's local preview is not a production security boundary.
 
-Before deployment, configure and verify response headers: a CSP limiting scripts to application assets, `connect-src` to the app origin and `https://api.github.com`, `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`, and restricted form/image sources; `X-Content-Type-Options: nosniff`; a restrictive Referrer-Policy; appropriate Permissions-Policy; HTTPS and HSTS once the domain's HTTPS setup is stable. Test the final policy with Tiptap, generated PWA registration, inline style needs, exports, and offline loading. Frame restrictions require an HTTP response header, not a CSP meta tag. A shared hosting origin would also share the browser storage trust boundary, so give GitNote a dedicated origin.
+Before deployment, configure and verify response headers: a CSP limiting scripts to application assets, `connect-src` to the app origin and `https://api.github.com`, `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`, and restricted form/image sources; `X-Content-Type-Options: nosniff`; a restrictive Referrer-Policy; appropriate Permissions-Policy; HTTPS and HSTS once the domain's HTTPS setup is stable. Test the final policy with Tiptap, generated PWA registration, inline style needs, exports, and offline loading. Frame restrictions require an HTTP response header, not a CSP meta tag. A shared hosting origin would also share the browser storage trust boundary, so give git-note a dedicated origin.
 
 ## Privacy and operational risks
 

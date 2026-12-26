@@ -22,10 +22,10 @@ describe("auto sync setting", () => {
     for (const minutes of [1, 5, 10] as const) {
       for (const enabled of [true, false]) {
         expect(saveAutoSync({ enabled, minutes }, storage)).toBe(true);
-        expect(storage.items.get("gitnote-auto-sync")).toBe(
+        expect(storage.items.get("git-note-auto-sync")).toBe(
           enabled ? "on" : "off",
         );
-        expect(storage.items.get("gitnote-auto-sync-interval")).toBe(
+        expect(storage.items.get("git-note-auto-sync-interval")).toBe(
           String(minutes),
         );
         expect(readAutoSync(storage)).toEqual({ enabled, minutes });
@@ -38,16 +38,16 @@ describe("auto sync setting", () => {
       expect(
         readAutoSync(
           memoryStorage({
-            "gitnote-auto-sync": value,
-            "gitnote-auto-sync-interval": "10",
+            "git-note-auto-sync": value,
+            "git-note-auto-sync-interval": "10",
           }),
         ),
       ).toEqual({ enabled: false, minutes: 10 });
       expect(
         readAutoSync(
           memoryStorage({
-            "gitnote-auto-sync": "on",
-            "gitnote-auto-sync-interval": value,
+            "git-note-auto-sync": "on",
+            "git-note-auto-sync-interval": value,
           }),
         ),
       ).toEqual({ enabled: true, minutes: 5 });

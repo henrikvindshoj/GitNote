@@ -122,7 +122,7 @@ async function fillAuthor(page: Page) {
 function savedToken(page: Page, id: string) {
   return page.evaluate(
     (key) => localStorage.getItem(key),
-    `gitnote-repository-token:${id}`,
+    `git-note-repository-token:${id}`,
   );
 }
 
@@ -1568,7 +1568,7 @@ test("shows a placeholder for an image that is not stored and keeps its referenc
   await page.goto("/");
   await page.evaluate(async (content) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("gitnote-web", 1);
+      const request = indexedDB.open("git-note-web", 1);
       request.onupgradeneeded = () =>
         request.result.createObjectStore("workspaces", { keyPath: "id" });
       request.onsuccess = () => resolve(request.result);
@@ -1632,7 +1632,7 @@ test("shows images at an Obsidian-style width and keeps the width in the Markdow
   await page.evaluate(
     async ({ content, png }) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open("gitnote-web", 1);
+        const request = indexedDB.open("git-note-web", 1);
         request.onupgradeneeded = () =>
           request.result.createObjectStore("workspaces", { keyPath: "id" });
         request.onsuccess = () => resolve(request.result);
@@ -1725,7 +1725,7 @@ async function seedNotes(
   await page.evaluate(
     async ({ notes, directories, images, png }) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open("gitnote-web", 1);
+        const request = indexedDB.open("git-note-web", 1);
         request.onupgradeneeded = () =>
           request.result.createObjectStore("workspaces", { keyPath: "id" });
         request.onsuccess = () => resolve(request.result);
@@ -2953,8 +2953,8 @@ test("remembers the auto sync setting after a reload", async ({ page }) => {
   );
   expect(
     await page.evaluate(() => [
-      localStorage.getItem("gitnote-auto-sync"),
-      localStorage.getItem("gitnote-auto-sync-interval"),
+      localStorage.getItem("git-note-auto-sync"),
+      localStorage.getItem("git-note-auto-sync-interval"),
     ]),
   ).toEqual(["on", "10"]);
 });
@@ -3000,7 +3000,7 @@ test("a clean working copy says GitHub was not checked instead of up to date", a
     pane.getByRole("heading", { name: "No local changes.", exact: true }),
   ).toBeVisible();
   await expect(pane).toContainText(
-    "Your working copy has no uncommitted changes. GitNote has not checked GitHub for newer commits on drafts.",
+    "Your working copy has no uncommitted changes. git-note has not checked GitHub for newer commits on drafts.",
   );
   await expect(pane).not.toContainText(/up to date/i);
 });
@@ -3104,7 +3104,7 @@ test("keeps a saved repository token out of notes, exports, session storage and 
 
   const stored = await page.evaluate(async () => {
     const workspaces = await new Promise<unknown[]>((resolve, reject) => {
-      const open = indexedDB.open("gitnote-web");
+      const open = indexedDB.open("git-note-web");
       open.onerror = () => reject(open.error);
       open.onsuccess = () => {
         const db = open.result;
@@ -3871,7 +3871,7 @@ test("keeps a legacy reused address hidden after offline removal and reload", as
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   await page.evaluate(async () => {
     await new Promise<void>((resolve, reject) => {
-      const open = indexedDB.open("gitnote-web");
+      const open = indexedDB.open("git-note-web");
       open.onerror = () => reject(open.error);
       open.onsuccess = () => {
         const db = open.result;
@@ -3938,7 +3938,7 @@ test("keeps a legacy reused address hidden after offline removal and reload", as
 });
 
 const newerReleaseMarker =
-  '<meta name="gitnote-test-release" content="newer" />';
+  '<meta name="git-note-test-release" content="newer" />';
 
 async function openControlledApp(page: Page) {
   await page.goto("/");
@@ -4005,7 +4005,7 @@ test("serves the newer release loaded online after an offline reload", async ({
   expect(await shellCaches(page)).toHaveLength(1);
   await routeNewerRelease(page, context);
   await page.reload();
-  await expect(page.locator('meta[name="gitnote-test-release"]')).toHaveCount(
+  await expect(page.locator('meta[name="git-note-test-release"]')).toHaveCount(
     1,
   );
   await expect(
@@ -4023,7 +4023,7 @@ test("serves the newer release loaded online after an offline reload", async ({
   await context.unrouteAll();
   await context.setOffline(true);
   await page.reload();
-  await expect(page.locator('meta[name="gitnote-test-release"]')).toHaveCount(
+  await expect(page.locator('meta[name="git-note-test-release"]')).toHaveCount(
     1,
   );
   await expect(
@@ -4040,7 +4040,7 @@ test("keeps the previous offline copy when a release refresh fails", async ({
   const [original] = await shellCaches(page);
   const newAssetRequests = await routeNewerRelease(page, context, true);
   await page.reload();
-  await expect(page.locator('meta[name="gitnote-test-release"]')).toHaveCount(
+  await expect(page.locator('meta[name="git-note-test-release"]')).toHaveCount(
     1,
   );
   // The page and the worker's refresh each request the new asset once.
@@ -4051,7 +4051,7 @@ test("keeps the previous offline copy when a release refresh fails", async ({
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByText("Offline · keep writing")).toBeVisible();
-  await expect(page.locator('meta[name="gitnote-test-release"]')).toHaveCount(
+  await expect(page.locator('meta[name="git-note-test-release"]')).toHaveCount(
     0,
   );
   await expect(
@@ -4621,7 +4621,7 @@ test("keeps private notes and pending edits offline with a saved repository toke
   });
   const persisted = await page.evaluate(async () => {
     const workspaces = await new Promise<unknown[]>((resolve, reject) => {
-      const open = indexedDB.open("gitnote-web");
+      const open = indexedDB.open("git-note-web");
       open.onerror = () => reject(open.error);
       open.onsuccess = () => {
         const db = open.result;
@@ -4650,7 +4650,7 @@ test("keeps private notes and pending edits offline with a saved repository toke
         value.includes("test-token-not-real"),
       ),
     ),
-  ).toEqual([["gitnote-repository-token:1", "test-token-not-real"]]);
+  ).toEqual([["git-note-repository-token:1", "test-token-not-real"]]);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export local notes" }).click();
   const exported = await readFile(await (await download).path(), "utf8");
@@ -5026,7 +5026,7 @@ test("recovers from a moved remote branch with Update from GitHub, keeps my vers
   await expect(alert).toContainText(
     "The remote branch has changed. Your edits are safe locally.",
   );
-  await expect(alert).not.toContainText(/export|outside GitNote|fresh copy/i);
+  await expect(alert).not.toContainText(/export|outside git-note|fresh copy/i);
   await alert.getByRole("button", { name: "Update from GitHub" }).click();
 
   const update = page.getByRole("dialog", { name: "Update from GitHub" });
@@ -5674,9 +5674,11 @@ for (const mobile of [false, true]) {
       await source.click();
       const markdown = page.getByLabel("Markdown source");
       await expectContrast(markdown);
-      await markdown.fill("# Updated note\n\n[GitNote](https://example.com)\n");
+      await markdown.fill(
+        "# Updated note\n\n[git-note](https://example.com)\n",
+      );
       await write.click();
-      const link = editor.getByRole("link", { name: "GitNote" });
+      const link = editor.getByRole("link", { name: "git-note" });
       await expect(link).toHaveCSS("text-decoration-line", "underline");
       await expectContrast(link);
       expect(
